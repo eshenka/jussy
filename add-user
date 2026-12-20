@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+if [ "$#" -ne 1 ]; then
+    echo "Usage: docker compose exec jussy add-user USERNAME" >&2
+    exit 1
+fi
+if [ -t 0 ]; then
+    trap 'stty echo' EXIT
+    trap 'exit 1' INT TERM
+    printf 'Password: ' >&2
+    stty -echo
+    IFS= read -r password
+    printf '\n' >&2
+    printf '%s\n' "$password" | jussy add-user "$1"
+else
+    exec jussy add-user "$1"
+fi

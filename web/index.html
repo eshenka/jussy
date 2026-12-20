@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Jussy</title>
+    <link rel="icon" href="/_/assets/logo.svg" />
+    <link rel="stylesheet" href="/_/assets/style.css" />
+    <script type="module" src="/_/assets/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <img src="/_/assets/logo.svg" alt="" width="38" height="34" />
+        Jussy
+      </div>
+      <div id="roomInfo" hidden>
+        <button id="copy" aria-label="Copy room link">
+          <strong id="roomTitle"></strong>
+          <i data-icon="Copy"></i>
+        </button>
+        <span id="count">
+          <i data-icon="Users"></i>
+          <span></span>
+        </span>
+      </div>
+      <button id="settings" aria-label="Settings"><i data-icon="Settings"></i></button>
+    </header>
+    <main id="lobby">
+      <section id="preview" aria-label="Device preview">
+        <img class="avatar" alt="" />
+        <video muted autoplay playsinline></video>
+        <span class="you">You</span>
+        <div id="devices">
+          <button id="mic" class="circle"></button>
+          <button id="camera" class="circle"></button>
+        </div>
+        <button id="expand" aria-label="Full screen preview"><i data-icon="Maximize"></i></button>
+      </section>
+      <div id="entry">
+        <form id="login" method="post">
+          <h1>Join a meeting</h1>
+          <label class="field">
+            <i data-icon="Video"></i>
+            <input
+              id="room"
+              aria-label="Room name (optional)"
+              placeholder="Room name (optional)"
+              maxlength="64"
+              autocomplete="off"
+            />
+          </label>
+          <label class="field">
+            <i data-icon="User"></i>
+            <input
+              id="user"
+              aria-label="Username"
+              name="username"
+              placeholder="Username"
+              required
+              maxlength="64"
+              autocomplete="username"
+            />
+          </label>
+          <div class="field">
+            <i data-icon="LockKeyhole"></i>
+            <input
+              id="password"
+              aria-label="Password"
+              name="password"
+              type="password"
+              placeholder="Password"
+              required
+              autocomplete="current-password"
+            />
+            <button type="button" id="reveal" aria-label="Show password"><i data-icon="Eye"></i></button>
+          </div>
+          <p id="error" role="alert" hidden></p>
+          <button class="primary" id="submit">Start meeting</button>
+        </form>
+        <section id="recent" hidden>
+          <h2>Recent rooms</h2>
+          <div id="shortcuts"></div>
+        </section>
+      </div>
+    </main>
+    <main id="meeting" hidden>
+      <div id="stage">
+        <div id="screens" hidden></div>
+        <div id="people"></div>
+      </div>
+      <aside id="chat" hidden>
+        <div class="bar">
+          <h2>Room chat</h2>
+          <button id="closeChat" aria-label="Close chat"><i data-icon="X"></i></button>
+        </div>
+        <div id="history">
+          <button id="older" hidden>Load earlier messages</button>
+          <div id="messages"></div>
+        </div>
+        <form id="write">
+          <textarea
+            rows="1"
+            maxlength="4000"
+            placeholder="Message the room"
+            aria-label="Message the room"
+            required
+          ></textarea>
+          <button aria-label="Send message"><i data-icon="Send"></i></button>
+        </form>
+      </aside>
+      <nav aria-label="Call controls">
+        <button id="share" class="circle" aria-label="Share screen">
+          <i data-icon="MonitorUp"></i>
+        </button>
+        <button id="party">
+          <i data-icon="Popcorn"></i>
+          <span>Wparty</span>
+        </button>
+        <button id="toggleChat" class="circle" aria-label="Room chat">
+          <i data-icon="MessageSquare"></i>
+        </button>
+        <button id="leave" aria-label="Leave room"><i data-icon="Phone"></i></button>
+      </nav>
+    </main>
+    <dialog id="preferences">
+      <div class="bar">
+        <h2>Settings</h2>
+        <button aria-label="Close settings"><i data-icon="X"></i></button>
+      </div>
+      <label>
+        Microphone
+        <select id="audioinput"></select>
+      </label>
+      <label>
+        Camera
+        <select id="videoinput"></select>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="sounds" checked />
+        Meeting sounds
+      </label>
+      <p>Enable your microphone or camera to see device names.</p>
+    </dialog>
+    <dialog id="volume">
+      <div class="bar">
+        <h2></h2>
+        <button aria-label="Close volume controls"><i data-icon="X"></i></button>
+      </div>
+      <label>
+        Voice
+        <output></output>
+        <input type="range" min="0" max="600" step="5" />
+      </label>
+      <label>
+        Screen audio
+        <output></output>
+        <input type="range" min="0" max="600" step="5" />
+      </label>
+      <p>Boosting above 100% can cause distortion. Start low.</p>
+    </dialog>
+    <div role="status" id="notice" hidden></div>
+  </body>
+</html>

@@ -1,0 +1,32 @@
+services:
+  jussy:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - meetings:/data
+    environment:
+      DATABASE: /data/meetings.sqlite
+      LISTEN: 0.0.0.0:8080
+      ICE_SERVERS: |
+        [{"urls":"stun:stun.l.google.com:19302"}]
+      WPARTY_URL: https://wparty.net
+      # For a TLS reverse proxy, set this to the public origin without a trailing slash.
+      PUBLIC_ORIGIN: ""
+
+  # Optional public HTTPS. Replace the example hostname and enable the https profile.
+  https:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    depends_on: [jussy]
+    command: ["caddy", "reverse-proxy", "--from", "meet.example.org", "--to", "jussy:8080"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certificates:/data
+volumes:
+  meetings:
+  certificates:
