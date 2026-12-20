@@ -1,5 +1,6 @@
 services:
   jussy:
+    init: true
     build: .
     restart: unless-stopped
     ports:
