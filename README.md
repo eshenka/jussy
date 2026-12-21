@@ -1,6 +1,6 @@
 # Jussy
 
-Jussy hosts named video rooms without a participant cap. A Rust process serves the TypeScript app, checks passwords, relays WebRTC signaling and saves chat to SQLite. Coturn routes all call media through the host. Each pair of participants has a WebRTC connection, so larger calls use more client and server bandwidth. The server does not record meetings.
+Jussy hosts named video rooms without a participant cap. A Rust process serves the TypeScript app, checks passwords, relays WebRTC signaling and saves chat to SQLite. Each pair of participants tries to send media directly using STUN for address discovery. Coturn relays media over TURN when a direct connection fails. Larger calls use more client bandwidth and may need more relay bandwidth. The server does not record meetings.
 
 ## Start and add accounts
 
@@ -19,23 +19,39 @@ Open [localhost:8080](http://localhost:8080). Enter your username and password. 
 
 Room names are case-sensitive. Any account on this instance can create a room or join a known room and read its history. There are no separate room passwords.
 
-## Use from other devices
+## Deploy on a server
 
-All service settings live in [compose.yaml](compose.yaml). By default only the host machine can reach the site. Use HTTPS for other devices.
+Use Docker Engine 25 or newer with a current Docker Compose plugin for the [Coturn health check](https://docs.docker.com/reference/dockerfile/#healthcheck). Point a DNS A record such as `meet.example.org` directly at the server’s public IPv4 address. Allow these inbound ports in the host and cloud firewalls. If the server is behind a router, forward the same ports to it.
 
-1. Point a hostname you control at the host and make TCP ports 80 and 443 reachable.
-2. In the optional `https` service, replace `meet.example.org` with that hostname. Set `PUBLIC_ORIGIN` to the full origin, for example `"https://meet.yourdomain.com"`, without a trailing slash.
-3. Set `TURN_HOST` to an IPv4 address or DNS name that reaches the Docker host directly, without a scheme, port or path. The meeting hostname works if it points directly at that host. An HTTP-only proxy cannot forward TURN.
-4. In the `turn` service, change the two port bindings to `"0.0.0.0:3478:3478/udp"` and `"0.0.0.0:3478:3478/tcp"` or bind them to a specific reachable host interface. Allow both UDP and TCP on port 3478 through the firewall and forward both to the Docker host if it is behind a router.
-5. Run `docker compose --profile https up -d --build`. Caddy handles certificates and proxying. Use the public HTTPS address for all participants, including the host.
+| Port | Protocol | Purpose |
+| --- | --- | --- |
+| 80, 443 | TCP | Caddy certificates, HTTPS and WebSocket signaling |
+| 3478 | UDP | STUN and TURN |
+| 3478 | TCP | TURN when UDP is blocked |
 
-If you already run an HTTPS proxy, leave the profile disabled, set `PUBLIC_ORIGIN` and forward the site to the local port with WebSocket upgrades enabled for `/_/live`.
+In the project directory, create or update `.env` with your hostname, without a scheme, port or path.
 
-### Media relay
+```dotenv
+MEET_HOST=meet.example.org
+TURN_BIND=0.0.0.0
+```
 
-Coturn generates a shared secret in the `relay` volume on first start. The Rust service reads it to issue temporary TURN credentials after a successful sign-in. These credentials expire after 24 hours. Rejoin to refresh them. Both ends use relay-only ICE, and Coturn restricts peer destinations to its own container address. This keeps the relay port range internal to the container.
+```sh
+docker compose --profile https up -d --build
+docker compose exec jussy add-user alice
+```
 
-If chat works but media fails, check `docker compose ps`, the TURN hostname from each participant's network and both port bindings. There is no direct media fallback. Rerun the appropriate Compose start command after changing settings.
+Choose a password, repeat the second command for each additional account and open `https://meet.example.org` using your hostname. Caddy handles certificates. Keep port 8080 private.
+
+If you already have an HTTPS proxy, omit `--profile https` and forward requests to `127.0.0.1:8080` with WebSocket upgrades enabled for `/_/live`. If your meeting domain uses an HTTP proxy or CDN, also set `TURN_HOST` in `.env` to an unproxied hostname or IPv4 address for the same server.
+
+### Media connections
+
+Browsers can gather direct and relay candidates in parallel. [ICE](https://www.rfc-editor.org/rfc/rfc8445.html#section-5.1.2.2) normally prefers direct paths. Participants may learn each other’s public IP addresses. The bundled Coturn service handles both STUN and TURN. On fallback both participants must reach that service on 3478. Coturn only permits relay traffic between its own allocations, so no public relay port range is needed.
+
+Coturn generates a shared secret in the `relay` volume on first start. The Rust service uses it to issue temporary TURN credentials after sign-in. These expire after 24 hours. Rejoin to refresh them.
+
+If chat works but some calls fail, run `docker compose ps`, check that the STUN/TURN hostname resolves directly to the host and verify both 3478 bindings. Rerun the Compose start command after changing settings.
 
 ## In a room
 
@@ -58,4 +74,4 @@ The named `meetings` volume holds the SQLite database, including chat text. Keep
 
 Run `cargo test --locked` for database and authentication tests. Run `npm ci && npm run build` for strict TypeScript checking and bundling.
 
-[The browser test](tests/meeting.mjs) uses installed Google Chrome and synthetic media. Run it against a separate local test instance with five disposable accounts named test1 through test5 sharing a test password. Set `TEST_PASSWORD` in the test shell and run `node tests/meeting.mjs`. Set `TEST_URL` to change the localhost address. The test checks the selected TURN candidates on both ends. Add `TEST_TCP=1` to test TCP-only TURN access or `TEST_WPARTY=1` to create a live empty session and compare both destinations without loading external content.
+[The browser test](tests/meeting.mjs) uses installed Google Chrome and synthetic media. Run it against a separate local test instance with five disposable accounts named test1 through test5 sharing a test password. Set `TEST_PASSWORD` in the test shell and run `node tests/meeting.mjs`. Set `TEST_URL` to change the localhost address. The default run checks for a direct connection on localhost. Use `TEST_TURN=1` to withhold direct candidates and check TURN fallback, or `TEST_TCP=1` to also restrict TURN to TCP. Add `TEST_WPARTY=1` to create a live empty session and compare both destinations without loading external content.

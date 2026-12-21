@@ -55,10 +55,13 @@ impl App {
         let username = format!("{expires}:{id}");
         let credential = STANDARD.encode(hmac::sign(&self.turn_key, username.as_bytes()).as_ref());
         let host = &self.turn_host;
-        json!([{
-            "urls": [format!("turn:{host}:3478?transport=udp"), format!("turn:{host}:3478?transport=tcp")],
-            "username": username, "credential": credential
-        }])
+        json!([
+            { "urls": [format!("stun:{host}:3478")] },
+            {
+                "urls": [format!("turn:{host}:3478?transport=udp"), format!("turn:{host}:3478?transport=tcp")],
+                "username": username, "credential": credential
+            }
+        ])
     }
 }
 

@@ -403,7 +403,8 @@ class Peer {
   ) {
     this.display = new Display(person.user);
     this.display.person.action.onclick = () => this.volume();
-    const pc = (this.pc = new RTCPeerConnection({ iceServers: ice, iceTransportPolicy: 'relay' }));
+    // Let ICE prefer direct connections and use TURN when direct checks fail.
+    const pc = (this.pc = new RTCPeerConnection({ iceServers: ice }));
     pc.onicecandidate = ({ candidate }) => {
       if (candidate) this.signal({ candidate });
     };

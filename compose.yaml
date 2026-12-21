@@ -3,11 +3,11 @@ services:
     image: coturn/coturn:4.19.2-r0-alpine
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3478:3478/udp"
-      - "127.0.0.1:3478:3478/tcp"
+      - "${TURN_BIND:-127.0.0.1}:3478:3478/udp"
+      - "${TURN_BIND:-127.0.0.1}:3478:3478/tcp"
     volumes:
       - relay:/var/lib/coturn
-    # Both ends use this relay. Only allow peer traffic between its own allocations.
+    # On fallback both peers use this relay. Keep relay-to-relay traffic internal.
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
@@ -48,19 +48,18 @@ services:
     environment:
       DATABASE: /data/meetings.sqlite
       LISTEN: 0.0.0.0:8080
-      # Use the reachable TURN hostname (without scheme) when deploying publicly.
-      TURN_HOST: "127.0.0.1"
+      # Coturn serves both STUN and TURN on the same host.
+      TURN_HOST: "${TURN_HOST:-${MEET_HOST:-127.0.0.1}}"
       WPARTY_URL: https://wparty.net
-      # For a TLS reverse proxy, set this to the public origin without a trailing slash.
-      PUBLIC_ORIGIN: ""
+      PUBLIC_ORIGIN: "${MEET_HOST:+https://}${MEET_HOST:-}"
 
-  # Optional public HTTPS. Replace the example hostname and enable the https profile.
+  # For public HTTPS, set MEET_HOST and TURN_BIND in .env and enable the https profile.
   https:
     image: caddy:2-alpine
     profiles: [https]
     restart: unless-stopped
     depends_on: [jussy]
-    command: ["caddy", "reverse-proxy", "--from", "meet.example.org", "--to", "jussy:8080"]
+    command: ["caddy", "reverse-proxy", "--from", "${MEET_HOST:-localhost}", "--to", "jussy:8080"]
     ports:
       - "80:80"
       - "443:443"

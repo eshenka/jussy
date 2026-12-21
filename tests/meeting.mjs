@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 // Run against an isolated instance with five test accounts. No real device input.
 const url = process.env.TEST_URL || 'http://127.0.0.1:8080';
 const password = process.env.TEST_PASSWORD;
+const tcpOnly = Boolean(process.env.TEST_TCP);
+const testTurn = tcpOnly || Boolean(process.env.TEST_TURN);
 assert(password, 'Provide TEST_PASSWORD for test1 through test5');
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -26,7 +28,7 @@ async function page() {
   page.on('console', (m) => {
     if (m.type() === 'error') console.error(m.text());
   });
-  await page.addInitScript((tcpOnly) => {
+  await page.addInitScript(({ tcpOnly, testTurn }) => {
     window.peers = [];
     // Capture copy actions without changing the host's clipboard.
     navigator.clipboard.writeText = async (value) => {
@@ -72,16 +74,22 @@ async function page() {
       return stream;
     };
     window.RTCPeerConnection = class extends RTCPeerConnection {
-      constructor(...args) {
+      constructor(config) {
         if (tcpOnly) {
-          for (const server of args[0].iceServers)
-            server.urls = server.urls.filter((url) => url.endsWith('transport=tcp'));
+          config.iceServers = config.iceServers
+            .map((s) => ({ ...s, urls: s.urls.filter((url) => url.endsWith('transport=tcp')) }))
+            .filter((s) => s.urls.length);
         }
-        super(...args);
+        super(config);
         window.peers.push(this);
       }
+      // Simulate unreachable direct paths without changing the app's ICE policy.
+      async addIceCandidate(candidate) {
+        if (testTurn && candidate?.candidate && new RTCIceCandidate(candidate).type !== 'relay') return;
+        return super.addIceCandidate(candidate);
+      }
     };
-  }, Boolean(process.env.TEST_TCP));
+  }, { tcpOnly, testTurn });
   await page.goto(url);
   return page;
 }
@@ -183,24 +191,33 @@ try {
   await b.fill('#password', password);
   await b.click('#submit');
   await b.waitForSelector('#meeting');
-  await a.waitForFunction(() => window.peers[0]?.connectionState === 'connected');
   for (const page of [a, b]) {
+    await page.waitForFunction(() => window.peers[0]?.connectionState === 'connected');
     const candidates = await page.evaluate(async () => {
+      const { iceServers, iceTransportPolicy } = window.peers[0].getConfiguration();
       const stats = await window.peers[0].getStats();
       const transport = [...stats.values()].find(
         (s) => s.type === 'transport' && s.selectedCandidatePairId,
       );
       const pair = stats.get(transport.selectedCandidatePairId);
       return {
+        policy: iceTransportPolicy,
+        urls: iceServers.flatMap((server) => server.urls),
         types: [pair.localCandidateId, pair.remoteCandidateId].map((id) => stats.get(id).candidateType),
         transport: stats.get(pair.localCandidateId).relayProtocol,
       };
     });
-    assert.deepEqual(candidates.types, ['relay', 'relay']);
-    if (process.env.TEST_TCP) assert.equal(candidates.transport, 'tcp');
-    console.log('Selected TURN transport:', candidates.transport);
+    assert.equal(candidates.policy, 'all');
+    if (!tcpOnly) {
+      assert(candidates.urls.some((url) => url.startsWith('stun:')));
+      assert(candidates.urls.some((url) => url.startsWith('turn:') && url.endsWith('transport=udp')));
+    }
+    assert(candidates.urls.some((url) => url.startsWith('turn:') && url.endsWith('transport=tcp')));
+    if (testTurn) assert.deepEqual(candidates.types, ['relay', 'relay']);
+    else assert(!candidates.types.includes('relay'), 'Expected a direct connection on localhost');
+    if (tcpOnly) assert.equal(candidates.transport, 'tcp');
+    console.log('Selected ICE candidates:', candidates.types, candidates.transport ?? '');
   }
-  console.log('Both browsers selected TURN relay candidates');
   assert.deepEqual(await a.evaluate(() => window.cues), [523, 784]);
   assert.deepEqual(await b.evaluate(() => window.cues), []);
   assert.equal(

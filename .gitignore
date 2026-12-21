@@ -3,3 +3,4 @@
 /public/
 *.sqlite*
 .DS_Store
+.env
