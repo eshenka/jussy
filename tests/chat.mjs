@@ -61,6 +61,8 @@ try {
   await page.click('#submit');
   await page.waitForSelector('#meeting');
   assert.deepEqual(pages, []);
+  const toolbar = await page.locator('header').boundingBox();
+  assert.equal(toolbar.x + toolbar.width / 2, page.viewportSize().width / 2);
   await page.click('#toggleChat');
   await page.waitForSelector('article[data-id="60"]');
   assert.equal(await page.locator('.date').count(), 2);
@@ -80,6 +82,11 @@ try {
   await page.locator('#history').evaluate((box) => (box.scrollTop = 0));
   await page.waitForFunction(() => document.querySelector('.picture').naturalWidth === 1);
   assert.deepEqual(transfers, ['12']);
+  await page.locator('.open-picture').press('Enter');
+  await page.waitForFunction(() => document.querySelector('#imageViewer[open] img')?.naturalWidth === 1);
+  await page.click('#imageViewer img');
+  assert(await page.isHidden('#imageViewer'));
+  assert.deepEqual(transfers, ['12']);
   await page.click('#older');
   await page.waitForSelector('article[data-id="1"]');
   assert.deepEqual(pages, [undefined, 11]);
@@ -88,10 +95,18 @@ try {
   assert.equal(await page.locator('article').count(), 60);
   assert.deepEqual(transfers, ['12']);
   await page.locator('#resizeChat').focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+  const before = await page.locator('#people .avatar').boundingBox();
   for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowLeft');
   const menu = await page.locator('header').boundingBox();
   const chat = await page.locator('#chat').boundingBox();
-  assert(chat.x > menu.x + menu.width && chat.x - menu.x - menu.width <= 14);
+  assert.deepEqual(menu, toolbar);
+  assert(chat.x > menu.x + menu.width && chat.x - menu.x - menu.width <= 9);
+  const after = await page.locator('#people .avatar').boundingBox();
+  assert(after.x < before.x);
+  assert(Math.abs(after.x + after.width / 2 - chat.x / 2) < 1);
+  await page.keyboard.press('ArrowLeft');
+  assert.deepEqual(await page.locator('#chat').boundingBox(), chat);
   console.log('Deferred history, lazy transfers, sticky dates, grouped senders and resize limit passed');
 } finally {
   await browser.close();

@@ -7,6 +7,10 @@ const preview = $<HTMLImageElement>('#pending img');
 const draft = $<HTMLTextAreaElement>('#write textarea');
 const history = $('#history');
 const endpoint = '/_/attachments';
+const viewer = $<HTMLDialogElement>('#imageViewer');
+const enlarged = $<HTMLImageElement>('#imageViewer img');
+viewer.onclick = () => viewer.close();
+viewer.onclose = () => enlarged.removeAttribute('src');
 
 function size(bytes: number) {
   if (bytes < 1024) return bytes + ' B';
@@ -18,6 +22,7 @@ export class Attachments {
   private selected?: File;
   private controller = new AbortController();
   private request: RequestInit;
+  private imageUrls = new Set<string>();
   private visible = new Map<HTMLImageElement, AbortController>();
   private images = new IntersectionObserver(
     (entries) => {
@@ -129,8 +134,9 @@ export class Attachments {
       this.images.unobserve(image);
       this.visible.delete(image);
       const url = URL.createObjectURL(blob.slice(0, blob.size, image.dataset.type));
+      // Keep the loaded URL usable for the viewer until the room is closed.
+      this.imageUrls.add(url);
       image.onload = () => {
-        URL.revokeObjectURL(url);
         const before = image.offsetHeight;
         const above = image.getBoundingClientRect().bottom <= history.getBoundingClientRect().top;
         const bottom = history.scrollHeight - history.scrollTop - history.clientHeight < 4;
@@ -140,6 +146,7 @@ export class Attachments {
       };
       image.onerror = () => {
         URL.revokeObjectURL(url);
+        this.imageUrls.delete(url);
         image.classList.remove('loading');
       };
       image.src = url;
@@ -158,8 +165,20 @@ export class Attachments {
       image.alt = file.name;
       image.dataset.id = String(id);
       image.dataset.type = file.image;
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'open-picture';
+      open.setAttribute('aria-label', 'View ' + file.name);
+      open.setAttribute('aria-haspopup', 'dialog');
+      open.onclick = () => {
+        if (!image.naturalWidth) return;
+        enlarged.src = image.src;
+        enlarged.alt = image.alt;
+        viewer.showModal();
+      };
+      open.append(image);
       this.images.observe(image);
-      return image;
+      return open;
     }
     const download = document.createElement('button');
     download.className = 'download';
@@ -189,6 +208,8 @@ export class Attachments {
   close() {
     this.controller.abort();
     this.images.disconnect();
+    this.imageUrls.forEach((url) => URL.revokeObjectURL(url));
+    this.imageUrls.clear();
     this.visible.forEach((controller) => controller.abort());
     this.visible.clear();
     this.select();

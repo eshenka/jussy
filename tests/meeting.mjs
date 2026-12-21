@@ -430,8 +430,13 @@ try {
   for (const p of [a, b]) {
     assert.equal(await p.locator('.sender').count(), 2);
     assert.equal(await p.locator('article .body time').count(), 4);
-    assert.equal(await p.locator('article:has(.picture) .body, article:has(.picture) button').count(), 0);
-    assert.equal(await p.locator('article:has(.picture) > img.picture').count(), 1);
+    assert.equal(await p.locator('article:has(.picture) .body, article:has(.picture) .download').count(), 0);
+    assert.equal(await p.locator('.open-picture time').count(), 1);
+    assert(await p.evaluate(() => {
+      const badge = document.querySelector('.open-picture time').getBoundingClientRect();
+      const image = document.querySelector('.picture').getBoundingClientRect();
+      return badge.right <= image.right && badge.left >= image.left && badge.bottom <= image.bottom;
+    }));
   }
   console.log('Emoji, message alignment, file download, size limit and pasted image passed');
   const start = await b.locator('#resizeChat').boundingBox();
@@ -447,11 +452,21 @@ try {
     return chat.top === 0 && chat.bottom === innerHeight && chat.left >= menu.right && stage.right === chat.left;
   }));
   await capture(b, 'chat');
+  await b.click('.picture');
+  await b.waitForFunction(() => document.querySelector('#imageViewer[open] img')?.naturalWidth === 300);
+  const large = await b.locator('#imageViewer img').boundingBox();
+  assert(Math.abs(large.x + large.width / 2 - b.viewportSize().width / 2) < 1);
+  assert(Math.abs(large.y + large.height / 2 - b.viewportSize().height / 2) < 1);
+  await capture(b, 'image');
+  await b.keyboard.press('Escape');
+  await b.waitForSelector('#imageViewer', { state: 'hidden' });
+  assert(await b.isVisible('#chat'));
   await wake(a);
   await a.click('#leave');
   const confirm = await a.locator('#confirmLeave').boundingBox();
-  const toolbar = await a.locator('header').boundingBox();
-  assert(Math.abs(confirm.x + confirm.width / 2 - toolbar.x - toolbar.width / 2) < 1);
+  const phone = await a.locator('#leave').boundingBox();
+  assert(Math.abs(confirm.x + confirm.width / 2 - phone.x - phone.width / 2) < 1);
+  assert(confirm.y > phone.y + phone.height);
   await capture(a, 'confirm');
   await a.keyboard.press('Escape');
   assert(await a.isHidden('#confirmLeave'));
@@ -498,6 +513,10 @@ try {
   await c.click('#toggleChat');
   await c.waitForFunction(() => document.querySelector('.picture')?.naturalWidth === 300);
   await capture(c, 'chat-mobile');
+  await c.click('.picture');
+  await capture(c, 'image-mobile');
+  await c.click('#imageViewer button');
+  assert(await c.isHidden('#imageViewer'));
   assert(await c.evaluate(() => {
     const history = document.querySelector('#history');
     return document.querySelector('#chat').getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom && history.scrollWidth <= history.clientWidth && history.scrollTop + history.clientHeight >= history.scrollHeight - 1;

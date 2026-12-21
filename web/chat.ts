@@ -6,8 +6,11 @@ const draft = $<HTMLTextAreaElement>('#write textarea');
 
 function resize(width: number, save = false) {
   if ($('#meeting').hidden) return;
-  const compact = window.matchMedia('(max-width: 780px)').matches;
-  const max = compact ? window.innerWidth : window.innerWidth - $('header').offsetWidth - 24;
+  // Keep the entire resize handle clear of the centered call controls.
+  const available = Math.floor(window.innerWidth - $('header').getBoundingClientRect().right - 8);
+  const compact = available < 300;
+  chat.classList.toggle('below-menu', compact);
+  const max = compact ? Math.min(window.innerWidth, 404) : available;
   const min = Math.min(300, max);
   width = Math.round(Math.max(min, Math.min(max, width)));
   document.body.style.setProperty('--chat-width', width + 'px');

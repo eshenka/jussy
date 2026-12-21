@@ -104,17 +104,17 @@ export class Timeline {
       block.append(sender);
     }
 
+    const time = document.createElement('time');
+    time.dateTime = date.toISOString();
+    time.textContent = clock.format(date);
     const file = row.file && this.attachments.render(row.id, row.file);
     if (file && row.file?.image) {
-      file.title = clock.format(date);
+      file.append(time);
       block.append(file);
-    }
-    if (row.body || !row.file?.image) {
+      if (row.body) block.append(messageBody(row.body));
+    } else {
       const text = messageBody(row.body);
-      if (file && !row.file?.image) text.append(file);
-      const time = document.createElement('time');
-      time.dateTime = date.toISOString();
-      time.textContent = clock.format(date);
+      if (file) text.append(file);
       text.append(time);
       block.append(text);
     }

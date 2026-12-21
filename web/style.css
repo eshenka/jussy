@@ -591,14 +591,15 @@ body:not(.controls-visible) #stage {
   cursor: none;
 }
 #hangup {
+  position: relative;
   display: flex;
 }
 #confirmLeave {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  top: calc(100% + 10px);
-  padding: 0 26px;
+  top: calc(100% + 18px);
+  padding: 0 20px;
   height: 42px;
   white-space: nowrap;
   background: #d92d45;
@@ -658,12 +659,13 @@ nav .on:not(#mic, #camera) {
   padding: 14px 16px max(16px, env(safe-area-inset-bottom));
 }
 @media (width > 780px) {
-  body:has(#chat:not([hidden])) header:has(nav:not([hidden])) {
-    left: calc((100% - var(--chat-width)) / 2);
-  }
   #meeting:has(#chat:not([hidden])) :is(#stage, .tile.focused) {
     right: var(--chat-width);
   }
+}
+#chat.below-menu {
+  top: max(var(--panels-top), calc(72px + env(safe-area-inset-top)));
+  border-top: 1px solid var(--line);
 }
 #chat > .bar {
   padding: 0 0 11px 4px;
@@ -795,7 +797,7 @@ article a {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-article time {
+article .body time {
   float: right;
   font-size: 11px;
   color: #d6dae5;
@@ -848,15 +850,41 @@ code {
   vertical-align: middle;
   margin-left: 6px;
 }
+.open-picture {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 76px;
+  cursor: zoom-in;
+  border-radius: 9px;
+}
+.open-picture:hover {
+  background: transparent;
+}
+.mine .open-picture {
+  margin-left: auto;
+}
+.open-picture time {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: #080b12b8;
+  color: white;
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 500;
+  white-space: nowrap;
+}
 .picture {
   display: block;
   max-width: 100%;
   max-height: 340px;
-  border-radius: 9px;
+  border-radius: inherit;
 }
-.mine .picture {
-  margin-left: auto;
-}
+.open-picture:has(.loading),
 .picture.loading {
   height: 160px;
   width: 100%;
@@ -865,8 +893,38 @@ code {
 article:has(.picture) {
   width: 100%;
 }
-.picture + .body {
+.open-picture + .body {
   margin-top: 4px;
+}
+#imageViewer {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-out;
+}
+#imageViewer::backdrop {
+  background: #07080ced;
+}
+#imageViewer img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 56px 3vw;
+  object-fit: contain;
+}
+#imageViewer button {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: 16px;
+  border-radius: 50%;
+  background: var(--control);
+}
+#imageViewer button:hover {
+  background: var(--hover);
 }
 .download,
 #pending {
@@ -1036,9 +1094,7 @@ article:has(.picture) {
     right: 9px;
   }
   #chat {
-    top: max(var(--panels-top), calc(64px + env(safe-area-inset-top)));
     padding: 10px 10px max(10px, env(safe-area-inset-bottom));
-    border-top: 1px solid var(--line);
   }
   #write textarea {
     font-size: 16px;
