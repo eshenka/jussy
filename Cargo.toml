@@ -7,7 +7,7 @@ edition = "2024"
 base64 = "0.22"
 ring = "0.17"
 argon2 = { version = "0.5", features = ["std"] }
-axum = { version = "0.8", features = ["ws"] }
+axum = { version = "0.8", features = ["multipart", "ws"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

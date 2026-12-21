@@ -14,11 +14,8 @@ function promptLeave(open: boolean) {
 function hideControls() {
   if (
     !confirm.hidden ||
-    document.querySelector(
-      'dialog[open], nav :focus-visible, header :focus-visible, .tile :focus-visible',
-    ) ||
-    (matchMedia('(hover: hover)').matches &&
-      document.querySelector('nav:hover, header button:hover, .tile button:hover'))
+    document.querySelector('dialog[open], header :focus-visible, .tile :focus-visible') ||
+    (matchMedia('(hover: hover)').matches && document.querySelector('header:hover, .tile button:hover'))
   )
     return;
   document.body.classList.remove('controls-visible');
@@ -51,7 +48,7 @@ document.addEventListener('keydown', (event) => {
   }
 });
 document.addEventListener('focusin', (event) => {
-  if ((event.target as Element).closest('header, nav, .tile')) revealControls();
+  if ((event.target as Element).closest('header, .tile')) revealControls();
 });
 button('leave').onclick = () => {
   promptLeave(confirm.hidden);

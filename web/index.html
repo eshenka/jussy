@@ -14,16 +14,30 @@
         <img src="/_/assets/logo.svg" alt="" width="38" height="34" />
         Jussy
       </div>
-      <div id="roomInfo" hidden>
-        <button id="copy" aria-label="Copy room link">
-          <strong id="roomTitle"></strong>
-          <i data-icon="Copy"></i>
+      <nav aria-label="Call controls" hidden>
+        <button id="muteAll" class="circle" aria-label="Mute all sound">
+          <i data-icon="Volume2"></i>
         </button>
-        <span id="count">
+        <button id="share" class="circle" aria-label="Share screen">
+          <i data-icon="MonitorUp"></i>
+        </button>
+        <button id="showPeople" class="circle" aria-label="Show participants" hidden>
           <i data-icon="Users"></i>
-          <span></span>
-        </span>
-      </div>
+        </button>
+        <button id="party">
+          <i data-icon="Popcorn"></i>
+          <span>Wparty</span>
+        </button>
+        <button id="toggleChat" class="circle" aria-label="Room chat">
+          <i data-icon="MessageSquare"></i>
+        </button>
+        <div id="hangup">
+          <button id="leave" aria-label="Leave room" aria-expanded="false" aria-controls="confirmLeave">
+            <i data-icon="Phone"></i>
+          </button>
+          <button id="confirmLeave" hidden>Leave call</button>
+        </div>
+      </nav>
       <button id="settings" aria-label="Settings"><i data-icon="Settings"></i></button>
     </header>
     <main id="lobby">
@@ -106,40 +120,31 @@
           <div id="messages"></div>
         </div>
         <form id="write">
-          <button type="button" id="formatCode" aria-label="Insert code block">
-            <i data-icon="CodeXml"></i>
+          <div id="pending" hidden>
+            <img alt="" hidden />
+            <span></span>
+            <button type="button" id="removeFile" aria-label="Remove attachment">
+              <i data-icon="X"></i>
+            </button>
+          </div>
+          <input type="file" id="file" hidden />
+          <button type="button" id="attach" aria-label="Attach file">
+            <i data-icon="Paperclip"></i>
           </button>
-          <textarea
-            rows="1"
-            maxlength="4000"
-            placeholder="Message the room"
-            aria-label="Message the room"
-            required
-          ></textarea>
+          <textarea rows="1" maxlength="4000" aria-label="Message the room"></textarea>
+          <button
+            type="button"
+            id="emoji"
+            aria-label="Choose emoji"
+            aria-controls="emojis"
+            aria-expanded="false"
+          >
+            <i data-icon="Smile"></i>
+          </button>
+          <div id="emojis" role="group" aria-label="Emoji picker" hidden></div>
           <button id="send" aria-label="Send message"><i data-icon="Send"></i></button>
         </form>
       </aside>
-      <nav aria-label="Call controls">
-        <button id="share" class="circle" aria-label="Share screen">
-          <i data-icon="MonitorUp"></i>
-        </button>
-        <button id="showPeople" class="circle" aria-label="Show participants" hidden>
-          <i data-icon="Users"></i>
-        </button>
-        <button id="party">
-          <i data-icon="Popcorn"></i>
-          <span>Wparty</span>
-        </button>
-        <button id="toggleChat" class="circle" aria-label="Room chat">
-          <i data-icon="MessageSquare"></i>
-        </button>
-        <div id="hangup">
-          <button id="leave" aria-label="Leave room" aria-expanded="false" aria-controls="confirmLeave">
-            <i data-icon="Phone"></i>
-          </button>
-          <button id="confirmLeave" hidden>Leave call</button>
-        </div>
-      </nav>
     </main>
     <dialog id="preferences">
       <div class="bar">
@@ -198,6 +203,7 @@
         <output></output>
         <input type="range" min="0" max="600" step="5" />
       </label>
+      <button id="mutePerson"></button>
       <p>Boosting above 100% can cause distortion. Start low.</p>
     </dialog>
     <div role="status" id="notice" hidden></div>

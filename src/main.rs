@@ -1,17 +1,21 @@
+mod attachments;
 mod db;
 
 use axum::{
     Router,
     extract::{
-        State,
+        DefaultBodyLimit, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use ring::hmac;
+use ring::{
+    hmac,
+    rand::{SecureRandom, SystemRandom},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -35,6 +39,8 @@ type Party = Arc<AsyncMutex<Option<String>>>;
 
 struct App {
     path: String,
+    max_file_bytes: usize,
+    uploads: Semaphore,
     turn_host: String,
     turn_key: hmac::Key,
     origin: String,
@@ -69,6 +75,7 @@ struct Hub {
     db: rusqlite::Connection,
     rooms: HashMap<String, Room>,
     next_id: u64,
+    sessions: HashMap<String, (String, u64)>,
 }
 
 #[derive(Default)]
@@ -133,12 +140,22 @@ async fn main() -> Result<(), Error> {
         return Ok(());
     }
 
-    let secret = std::fs::read_to_string("/relay/secret")?;
+    let max_file_bytes = env::var("MAX_FILE_MB")
+        .unwrap_or_else(|_| "10".into())
+        .parse::<usize>()?
+        .checked_mul(1024 * 1024)
+        .filter(|n| *n > 0 && *n < 1_000_000_000)
+        .ok_or("MAX_FILE_MB must be positive and fit in a SQLite blob")?;
+    let secret = std::fs::read_to_string(
+        env::var("TURN_SECRET_FILE").unwrap_or_else(|_| "/relay/secret".into()),
+    )?;
     if secret.trim().len() < 32 {
         return Err("TURN secret is missing or incomplete".into());
     }
     let state = Arc::new(App {
         path,
+        max_file_bytes,
+        uploads: Semaphore::new(4),
         turn_host: env::var("TURN_HOST")?,
         turn_key: hmac::Key::new(
             hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
@@ -155,15 +172,19 @@ async fn main() -> Result<(), Error> {
             db,
             rooms: HashMap::new(),
             next_id: 0,
+            sessions: HashMap::new(),
         }),
     });
     let app = Router::new()
         .route("/_/live", get(upgrade))
+        .route("/_/attachments", post(attachments::upload)
+            .layer(DefaultBodyLimit::max(max_file_bytes + 32 * 1024)))
+        .route("/_/attachments/{id}", get(attachments::download))
         .nest_service("/_/assets", ServeDir::new("public"))
         .route_service("/", ServeFile::new("public/index.html"))
         .route_service("/{room}", ServeFile::new("public/index.html"))
         .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("default-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")))
+            HeaderValue::from_static("default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")))
         .layer(SetResponseHeaderLayer::overriding(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(env::var("LISTEN")?).await?;
@@ -201,7 +222,7 @@ async fn login(
     socket: &mut WebSocket,
     app: &App,
     tx: Sender,
-) -> Result<(String, u64), &'static str> {
+) -> Result<(String, u64, String), &'static str> {
     let Some(Ok(Message::Text(raw))) = socket.recv().await else {
         return Err("Connection closed.");
     };
@@ -230,6 +251,12 @@ async fn login(
         return Err("Incorrect username or password.");
     }
 
+    // Only an active socket can authorize attachment transfers for its room.
+    let mut random = [0; 32];
+    SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| "Session unavailable.")?;
+    let token = STANDARD.encode(random);
     let mut hub = app.hub.lock().unwrap();
     let room = db::enter(&hub.db, &room).map_err(|_| "Room unavailable.")?;
     let history = db::history(&hub.db, &room, i64::MAX).map_err(|_| "Could not load messages.")?;
@@ -242,18 +269,20 @@ async fn login(
         .map(|(id, p)| json!({"id":id,"user":p.user,"media":p.media}))
         .collect();
     tx.try_send(
-        json!({"type":"joined","room":room,"id":id,"peers":peers,"ice":app.ice_servers(id)}),
+        json!({"type":"joined","room":room,"id":id,"peers":peers,"ice":app.ice_servers(id),
+            "token":token,"maxFileBytes":app.max_file_bytes}),
     )
     .unwrap();
     tx.try_send(history).unwrap();
     call.broadcast(json!({"type":"enter","id":id,"user":user,"media":media}));
     call.people.insert(id, Person { user, media, tx });
-    Ok((room, id))
+    hub.sessions.insert(token.clone(), (room.clone(), id));
+    Ok((room, id, token))
 }
 
 async fn session(mut socket: WebSocket, app: Arc<App>) {
     let (tx, mut rx) = mpsc::channel(128);
-    let (name, id) = match timeout(
+    let (name, id, token) = match timeout(
         Duration::from_secs(20),
         login(&mut socket, &app, tx.clone()),
     )
@@ -303,6 +332,7 @@ async fn session(mut socket: WebSocket, app: Arc<App>) {
         }
     }
     let mut hub = app.hub.lock().unwrap();
+    hub.sessions.remove(&token);
     let call = hub.rooms.get_mut(&name).unwrap();
     call.people.remove(&id);
     call.broadcast(json!({"type":"leave","id":id}));

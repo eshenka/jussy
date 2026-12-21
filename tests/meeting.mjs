@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -5,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 // Run against an isolated instance with five test accounts. No real device input.
 const url = process.env.TEST_URL || 'http://127.0.0.1:8080';
 const password = process.env.TEST_PASSWORD;
+const maxMB = Number(process.env.MAX_FILE_MB || 10);
+const maxBytes = maxMB * 1024 * 1024;
 const tcpOnly = Boolean(process.env.TEST_TCP);
 const testTurn = tcpOnly || Boolean(process.env.TEST_TURN);
 assert(password, 'Provide TEST_PASSWORD for test1 through test5');
@@ -42,6 +45,15 @@ async function page() {
     };
     // Expose the gains and measure the signal reaching each input.
     window.gains = [];
+    // Sample the final mix separately from each participant's input.
+    const connect = GainNode.prototype.connect;
+    GainNode.prototype.connect = function (target, ...args) {
+      if (target === this.context.destination) {
+        window.mix = this.context.createAnalyser();
+        connect.call(this, window.mix);
+      }
+      return connect.call(this, target, ...args);
+    };
     const makeGain = AudioContext.prototype.createGain;
     AudioContext.prototype.createGain = function () {
       const gain = makeGain.call(this);
@@ -51,7 +63,7 @@ async function page() {
       return gain;
     };
     window.audible = (index) => {
-      const analyser = window.gains[index].analyser;
+      const analyser = index === undefined ? window.mix : window.gains[index].analyser;
       const data = new Float32Array(analyser.fftSize);
       analyser.getFloatTimeDomainData(data);
       return data.some((sample) => Math.abs(sample) > 0.001);
@@ -259,7 +271,18 @@ try {
   await b.locator('#volume input').first().press('End');
   await b.locator('#volume input').last().press('Home');
   assert.deepEqual(await b.locator('output').allTextContents(), ['600%', '0%']);
+  await b.click('#mutePerson');
+  assert.deepEqual(await b.locator('output').allTextContents(), ['0%', '0%']);
+  await b.waitForFunction(() => !window.audible(0));
+  await b.click('#mutePerson');
+  assert.deepEqual(await b.locator('output').allTextContents(), ['600%', '0%']);
   await b.keyboard.press('Escape');
+  await b.waitForFunction(() => window.audible());
+  await b.click('#muteAll');
+  await b.waitForFunction(() => !window.audible() && window.audible(0));
+  assert.equal(await b.getAttribute('#muteAll', 'aria-label'), 'Unmute all sound');
+  await b.click('#muteAll');
+  await b.waitForFunction(() => window.audible());
   await wake(a);
   await a.click('#share');
   await b.waitForFunction(() => document.querySelector('#screens video')?.videoWidth > 0);
@@ -354,11 +377,69 @@ try {
   );
   await b.click('.snippet');
   assert.equal(await b.evaluate(() => window.copied), 'npm run build');
-  await b.fill('textarea', 'const value = 42;');
-  await b.locator('textarea').selectText();
-  await b.click('#formatCode');
-  assert.equal(await b.inputValue('textarea'), '```\nconst value = 42;\n```\n');
-  await b.fill('textarea', '');
+  assert.equal(await b.locator('textarea').getAttribute('placeholder'), null);
+  await b.fill('textarea', 'Yes!');
+  await b.press('textarea', 'ArrowLeft');
+  await b.click('#emoji');
+  await capture(b, 'emoji');
+  await b.keyboard.press('Escape');
+  assert(await b.isHidden('#emojis'));
+  assert(await b.isVisible('#chat'));
+  await b.click('#emoji');
+  await b.click('#emojis button:text("😀")');
+  assert.equal(await b.inputValue('textarea'), 'Yes😀!');
+  await b.press('textarea', 'Enter');
+  await a.waitForSelector('article:not(.mine) p:text("Yes😀!")');
+  await b.waitForSelector('article.mine p:text("Yes😀!")');
+  for (const p of [a, b]) {
+    assert(await p.evaluate(() => {
+      const mine = document.querySelector('article.mine').getBoundingClientRect();
+      const other = document.querySelector('article:not(.mine)').getBoundingClientRect();
+      return mine.left > other.left && mine.right > other.right;
+    }));
+  }
+  const [chooser] = await Promise.all([b.waitForEvent('filechooser'), b.click('#attach')]);
+  const file = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Room notes') };
+  await chooser.setFiles(file);
+  await b.fill('textarea', 'Notes');
+  await b.click('#send');
+  const [download, request] = await Promise.all([
+    a.waitForEvent('download'),
+    a.waitForRequest('**/_/attachments/*'),
+    a.click('article .download'),
+  ]);
+  const headers = { authorization: await request.headerValue('authorization') };
+  assert.equal((await a.request.get(request.url())).status(), 401);
+  const postFile = (bytes) => a.request.post(url + '/_/attachments', {
+    headers,
+    multipart: { file: { ...file, buffer: Buffer.alloc(bytes) } },
+  });
+  assert.equal((await postFile(maxBytes + 1)).status(), 413);
+  assert.equal(download.suggestedFilename(), file.name);
+  assert.deepEqual(await readFile(await download.path()), file.buffer);
+  await b.setInputFiles('#file', { ...file, buffer: Buffer.alloc(maxBytes + 1) });
+  await b.waitForSelector('#notice:text("' + maxMB + ' MB")');
+  assert(await b.isHidden('#pending'));
+  await b.focus('textarea');
+  await b.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#4287ed';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.font = '32px sans-serif';
+    ctx.fillStyle = 'white';
+    ctx.fillText('Hello!', 105, 85);
+    const png = await new Promise((resolve) => canvas.toBlob(resolve));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([png], 'image.png', { type: 'image/png' }));
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }));
+  });
+  await b.waitForSelector('#pending img');
+  await b.press('textarea', 'Enter');
+  for (const p of [a, b]) {
+    await p.waitForFunction(() => document.querySelector('article .picture')?.naturalWidth === 300);
+  }
+  console.log('Emoji, message alignment, file download, size limit and pasted image passed');
   const start = await b.locator('#resizeChat').boundingBox();
   await b.mouse.move(start.x + 8, start.y + 25);
   await b.mouse.down();
@@ -369,6 +450,8 @@ try {
   await capture(b, 'chat');
   await wake(a);
   await a.click('#leave');
+  const confirm = await a.locator('#confirmLeave').boundingBox();
+  assert(Math.abs(confirm.x + confirm.width / 2 - a.viewportSize().width / 2) < 1);
   await capture(a, 'confirm');
   await a.keyboard.press('Escape');
   assert(await a.isHidden('#confirmLeave'));
@@ -377,6 +460,7 @@ try {
   await leave(a);
   await b.waitForFunction(() => window.cues.includes(440));
   assert.deepEqual(await b.evaluate(() => window.cues), [988, 988, 659, 440]);
+  assert.equal((await a.request.get(request.url(), { headers })).status(), 401);
   await leave(b);
   await a.reload();
   await a.waitForSelector('#shortcuts a');
@@ -390,6 +474,8 @@ try {
   await a.click('#toggleChat');
   await a.waitForSelector('article p:text("Tomorrow at 10?")');
   assert.deepEqual(await a.evaluate(() => window.cues), []);
+  await a.waitForSelector('article.mine p:text("Tomorrow at 10?")');
+  await a.waitForFunction(() => document.querySelector('article:not(.mine) .picture')?.naturalWidth === 300);
   console.log('Persistent chat, avatars, recent links and notification sounds passed');
   await a.click('#settings');
   await a.uncheck('#sounds');
@@ -408,6 +494,15 @@ try {
   await c.setViewportSize({ width: 390, height: 844 });
   await checkGrid(c, 4);
   await capture(c, 'four-mobile');
+  await wake(c);
+  await c.click('#toggleChat');
+  await c.waitForFunction(() => document.querySelector('.picture')?.naturalWidth === 300);
+  await capture(c, 'chat-mobile');
+  assert(await c.evaluate(() => {
+    const history = document.querySelector('#history');
+    return history.scrollWidth <= history.clientWidth && history.scrollTop + history.clientHeight >= history.scrollHeight - 1;
+  }));
+  await c.click('#closeChat');
   assert(await c.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await enter(e, 5);
   await e.waitForSelector('#meeting');
@@ -425,7 +520,7 @@ try {
   await checkGrid(a, 5);
   await capture(a, 'five');
   await wake(a);
-  await a.waitForFunction(() => getComputedStyle(document.querySelector('nav')).opacity === '0');
+  await a.waitForFunction(() => getComputedStyle(document.querySelector('header')).opacity === '0');
   await capture(a, 'idle');
   await wake(b);
   await b.click('#mic');
@@ -439,6 +534,19 @@ try {
   await c.click('#showPeople');
   await checkGrid(c, 5);
   await checkGrid(c, 1, '#screens');
+  for (const width of [320, 390]) {
+    await c.setViewportSize({ width, height: 844 });
+    assert(await c.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('header button:not([hidden])'));
+      const center = innerHeight / 2;
+      const settings = document.querySelector('#settings').getBoundingClientRect();
+      return buttons.every((button) => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && rect.bottom < center &&
+          rect.top + rect.height / 2 === settings.top + settings.height / 2;
+      });
+    }));
+  }
   await capture(c, 'five-sharing');
   await b.click('#share');
   await c.waitForSelector('#screens', { state: 'hidden' });
@@ -451,6 +559,14 @@ try {
   await e.waitForSelector('#meeting');
   assert.match(new URL(e.url()).pathname, /^\/[a-f0-9]{4}(-[a-f0-9]{4}){2}$/);
   const automatic = e.url();
+  await wake(e);
+  await e.click('#toggleChat');
+  await e.setInputFiles('#file', { ...file, buffer: Buffer.alloc(maxBytes) });
+  const [upload] = await Promise.all([e.waitForResponse('**/_/attachments'), e.click('#send')]);
+  assert.equal(upload.status(), 201);
+  const authorization = await upload.request().headerValue('authorization');
+  assert.equal((await e.request.get(request.url(), { headers: { authorization } })).status(), 404);
+  console.log('Exact upload limit, room isolation and attachment session expiry passed');
   await e.reload();
   await e.waitForSelector('#recent');
   assert.equal(e.url(), automatic);

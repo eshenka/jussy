@@ -38,19 +38,71 @@ handle.onkeydown = (e) => {
   }
 };
 
-const fence = '```';
-button('formatCode').onclick = () => {
-  const { selectionStart: start, selectionEnd: end } = draft;
-  const prefix = (start && draft.value[start - 1] !== '\n' ? '\n' : '') + fence + '\n';
-  const suffix = '\n' + fence + '\n';
-  if (draft.value.length + prefix.length + suffix.length > draft.maxLength) {
-    notice('Message is too long to add a code block.');
+const emoji = button('emoji');
+const emojis = $('#emojis');
+export function toggleEmojis(open: boolean) {
+  emojis.hidden = !open;
+  emoji.setAttribute('aria-expanded', String(open));
+  if (open) {
+    emojis.scrollTop = 0;
+    emojis.querySelector('button')!.focus({ preventScroll: true });
+  }
+}
+emoji.onclick = () => toggleEmojis(emojis.hidden);
+for (const value of [
+  '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😍 🥰 😘 😋 😎 🤩 🥳',
+  '🤔 🤨 😐 😓 🫠 🙄 😬 😮 🥺 😢 😭 😤 😡 😱 🤯 😴 🤓 🫡 🤗 🤫',
+  '👍 👎 👏 🙌 🤝 ✌️ 🤞 👋 👌 🙏 🫶 💪 🤦 🤷 👀 🧠 💡 🔥 ✨ 🎉',
+  '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💯 ✅ ❌ 🚀 ⭐ 🌈 ☀️ 🐱 🐶 ☕ 🍿',
+]
+  .join(' ')
+  .split(' ')) {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.tabIndex = -1;
+  item.textContent = value;
+  item.onclick = () => {
+    if (
+      draft.value.length - (draft.selectionEnd - draft.selectionStart) + value.length >
+      draft.maxLength
+    )
+      notice('Message is too long to add an emoji.');
+    else draft.setRangeText(value, draft.selectionStart, draft.selectionEnd, 'end');
+    toggleEmojis(false);
+    draft.focus();
+  };
+  emojis.append(item);
+}
+document.addEventListener('pointerdown', (event) => {
+  if (!emojis.hidden && !(event.target as Element).closest('#emojis, #emoji')) toggleEmojis(false);
+});
+emojis.onkeydown = (event) => {
+  if (event.key === 'Escape') {
+    event.stopPropagation();
+    toggleEmojis(false);
+    draft.focus();
     return;
   }
-  draft.setRangeText(prefix + draft.value.slice(start, end) + suffix, start, end);
-  draft.focus();
-  draft.setSelectionRange(start + prefix.length, end + prefix.length);
+  const columns = getComputedStyle(emojis).gridTemplateColumns.split(' ').length;
+  const offsets: Record<string, number> = {
+    ArrowLeft: -1,
+    ArrowRight: 1,
+    ArrowUp: -columns,
+    ArrowDown: columns,
+  };
+  if (!(event.key in offsets)) return;
+  event.preventDefault();
+  const items = Array.from(emojis.querySelectorAll('button'));
+  items[items.indexOf(event.target as HTMLButtonElement) + offsets[event.key]]?.focus();
 };
+emojis.addEventListener('focusout', (event) => {
+  if (
+    event.relatedTarget &&
+    event.relatedTarget !== emoji &&
+    !emojis.contains(event.relatedTarget as Node)
+  )
+    toggleEmojis(false);
+});
 
 function copyButton(code: string, inline = false) {
   const copy = document.createElement('button');
@@ -135,5 +187,5 @@ export function messageBody(body: string) {
 }
 
 export function inCodeBlock() {
-  return draft.value.slice(0, draft.selectionStart).split(fence).length % 2 === 0;
+  return draft.value.slice(0, draft.selectionStart).split('```').length % 2 === 0;
 }

@@ -19,7 +19,11 @@ pub fn open(path: &str) -> Result<Connection> {
            author TEXT NOT NULL REFERENCES users(name), body TEXT NOT NULL,
            sent INTEGER NOT NULL DEFAULT (unixepoch())
          );
-         CREATE INDEX IF NOT EXISTS history ON messages(room,id);",
+         CREATE INDEX IF NOT EXISTS history ON messages(room,id);
+         CREATE TABLE IF NOT EXISTS attachments (
+           message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+           name TEXT NOT NULL, image_type TEXT, data BLOB NOT NULL
+         );",
     )?;
     Ok(db)
 }
@@ -95,6 +99,15 @@ fn message(row: &rusqlite::Row) -> Result<Value> {
     )
 }
 
+fn history_message(row: &rusqlite::Row) -> Result<Value> {
+    let mut value = message(row)?;
+    if let Some(name) = row.get::<_, Option<String>>(4)? {
+        value["file"] = json!({"name": name, "image": row.get::<_, Option<String>>(5)?,
+            "size": row.get::<_, i64>(6)?});
+    }
+    Ok(value)
+}
+
 pub fn save(db: &Connection, room: &str, user: &str, body: &str) -> Result<Value> {
     db.query_row(
         "INSERT INTO messages(room,author,body) VALUES (?1,?2,?3)
@@ -104,13 +117,42 @@ pub fn save(db: &Connection, room: &str, user: &str, body: &str) -> Result<Value
     )
 }
 
+pub fn save_file(
+    db: &mut Connection,
+    room: &str,
+    user: &str,
+    body: &str,
+    name: &str,
+    image: Option<&str>,
+    data: &[u8],
+) -> Result<Value> {
+    let tx = db.transaction()?;
+    let mut message = save(&tx, room, user, body)?;
+    tx.execute(
+        "INSERT INTO attachments(message,name,image_type,data) VALUES (last_insert_rowid(),?1,?2,?3)",
+        params![name, image, data],
+    )?;
+    tx.commit()?;
+    message["file"] = json!({"name":name, "image":image, "size":data.len()});
+    Ok(message)
+}
+
+pub fn download(db: &Connection, room: &str, id: i64) -> Result<Vec<u8>> {
+    db.query_row(
+        "SELECT data FROM attachments JOIN messages ON message=id WHERE room=?1 AND id=?2",
+        params![room, id],
+        |row| row.get(0),
+    )
+}
+
 pub fn history(db: &Connection, room: &str, before: i64) -> Result<Value> {
     let mut stmt = db.prepare(
-        "SELECT id,author,body,sent FROM messages
+        "SELECT id,author,body,sent,name,image_type,length(data)
+        FROM messages LEFT JOIN attachments ON message=id
         WHERE room=?1 AND id<?2 ORDER BY id DESC LIMIT 51",
     )?;
     let mut rows = stmt
-        .query_map(params![room, before], message)?
+        .query_map(params![room, before], history_message)?
         .collect::<Result<Vec<_>>>()?;
     let more = rows.len() > 50;
     rows.truncate(50);
@@ -145,6 +187,36 @@ mod tests {
             history(&db, "Two", i64::MAX).unwrap()["messages"],
             json!([])
         );
+    }
+
+    #[test]
+    fn attachments_are_private_to_the_room_and_history_only_includes_metadata() {
+        let mut db = open(":memory:").unwrap();
+        db.execute("INSERT INTO users VALUES ('Sam','unused')", [])
+            .unwrap();
+        enter(&db, "One").unwrap();
+        enter(&db, "Two").unwrap();
+        let sent = save_file(
+            &mut db,
+            "One",
+            "Sam",
+            "hello",
+            "photo.png",
+            Some("image/png"),
+            b"abc",
+        )
+        .unwrap();
+        assert_eq!(
+            sent["file"],
+            json!({"name":"photo.png","image":"image/png","size":3})
+        );
+        assert_eq!(history(&db, "One", i64::MAX).unwrap()["messages"][0], sent);
+        let id = sent["id"].as_i64().unwrap();
+        assert_eq!(download(&db, "One", id).unwrap(), b"abc");
+        assert!(matches!(
+            download(&db, "Two", id),
+            Err(rusqlite::Error::QueryReturnedNoRows)
+        ));
     }
 
     #[test]

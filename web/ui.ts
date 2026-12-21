@@ -1,7 +1,10 @@
 import { blobatar, traits } from 'blobatar';
 import {
   createElement,
-  CodeXml,
+  Paperclip,
+  Smile,
+  Download,
+  VolumeX,
   Check,
   Minimize,
   History,
@@ -28,7 +31,10 @@ import {
 } from 'lucide';
 
 const icons = {
-  CodeXml,
+  Paperclip,
+  Smile,
+  Download,
+  VolumeX,
   Check,
   Minimize,
   History,

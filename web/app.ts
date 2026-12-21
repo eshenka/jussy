@@ -1,6 +1,7 @@
 import { $, avatar, button, icon, input, label, notice, preference, storePreference } from './ui';
 import { Call, chime, enableAudio, media } from './media';
-import { inCodeBlock, messageBody } from './chat';
+import { Attachments, type Attachment } from './attachments';
+import { inCodeBlock, messageBody, toggleEmojis } from './chat';
 import { revealControls, resetControls } from './meeting';
 
 const lobby = $('#lobby');
@@ -16,6 +17,7 @@ const submit = button('submit');
 const user = input('user');
 let socket: WebSocket | undefined;
 let call: Call | undefined;
+let attachments: Attachments | undefined;
 let popup: Window | null = null;
 const pathFor = (name: string) => '/' + encodeURIComponent(name);
 function readRoom() {
@@ -105,6 +107,9 @@ function reset(reason = '', leavingPage = false) {
   socket?.close();
   socket = undefined;
   if (call) {
+    attachments?.close();
+    attachments = undefined;
+    toggleEmojis(false);
     call.close();
     resetControls();
     call = undefined;
@@ -118,7 +123,7 @@ function reset(reason = '', leavingPage = false) {
     popup?.close();
     popup = null;
     button('party').disabled = false;
-    meeting.hidden = $('#roomInfo').hidden = true;
+    meeting.hidden = $('nav').hidden = true;
     lobby.hidden = false;
     document.title = 'Jussy';
     notice('');
@@ -129,6 +134,7 @@ function reset(reason = '', leavingPage = false) {
 }
 
 function toggleChat(open: boolean) {
+  toggleEmojis(false);
   chat.hidden = !open;
   button('toggleChat').classList.toggle('on', open);
   button('toggleChat').classList.remove('unread');
@@ -140,14 +146,6 @@ function toggleChat(open: boolean) {
 button('toggleChat').onclick = () => toggleChat(chat.hidden);
 button('closeChat').onclick = () => toggleChat(false);
 button('confirmLeave').onclick = () => reset();
-button('copy').onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(location.href);
-    notice('Room link copied.');
-  } catch {
-    notice('Copy the room link from your address bar.');
-  }
-};
 button('party').onclick = () => {
   popup = window.open('about:blank', '_blank');
   if (popup) {
@@ -159,9 +157,10 @@ button('party').onclick = () => {
   send({ type: 'party' });
 };
 
-type ChatMessage = { id: number; user: string; body: string; time: number };
+type ChatMessage = { id: number; user: string; body: string; time: number; file?: Attachment };
 function message(row: ChatMessage) {
   const block = document.createElement('article');
+  block.classList.toggle('mine', row.user === call?.self.name);
   block.dataset.id = String(row.id);
   const author = document.createElement('strong');
   author.textContent = row.user;
@@ -175,6 +174,7 @@ function message(row: ChatMessage) {
     minute: '2-digit',
   });
   const text = messageBody(row.body);
+  if (row.file && attachments) text.append(attachments.render(row.id, row.file));
   const face = document.createElement('img');
   face.alt = '';
   face.src = avatar(row.user).src;
@@ -188,6 +188,8 @@ button('older').onclick = () => {
 const write = $<HTMLFormElement>('#write');
 write.onsubmit = (e) => {
   e.preventDefault();
+  toggleEmojis(false);
+  if (attachments?.send(draft.value)) return;
   if (!draft.value.trim()) return;
   send({ type: 'chat', body: draft.value });
   draft.value = '';
@@ -242,10 +244,10 @@ $('#login').onsubmit = (e) => {
       user.value = credentials.user;
       selectRoom(name);
       remember(credentials.user, name);
-      $('#roomTitle').textContent = name;
+      attachments = new Attachments(data.token, data.maxFileBytes);
       document.title = name + ' · Jussy';
       lobby.hidden = true;
-      meeting.hidden = $('#roomInfo').hidden = false;
+      meeting.hidden = $('nav').hidden = false;
       call = new Call(data.ice, send, data.peers, credentials.user);
       revealControls();
       toggleChat(false);
@@ -294,7 +296,6 @@ $('#login').onsubmit = (e) => {
         popup = null;
         break;
     }
-    $('#count span').textContent = String(call.peers.size + 1);
   };
 };
 window.addEventListener('pagehide', () => reset('', true));

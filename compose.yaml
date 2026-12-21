@@ -46,6 +46,7 @@ services:
       - meetings:/data
       - relay:/relay:ro
     environment:
+      MAX_FILE_MB: "${MAX_FILE_MB:-10}"
       DATABASE: /data/meetings.sqlite
       LISTEN: 0.0.0.0:8080
       # Coturn serves both STUN and TURN on the same host.
