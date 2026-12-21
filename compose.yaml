@@ -41,14 +41,15 @@ services:
       turn:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${JUSSY_PORT:-8080}:${JUSSY_PORT:-8080}"
     volumes:
       - meetings:/data
       - relay:/relay:ro
     environment:
       MAX_FILE_MB: "${MAX_FILE_MB:-10}"
       DATABASE: /data/meetings.sqlite
-      LISTEN: 0.0.0.0:8080
+      LISTEN: "0.0.0.0:${JUSSY_PORT:-8080}"
+      JUSSY_LOG: "${JUSSY_LOG:-info}"
       # Coturn serves both STUN and TURN on the same host.
       TURN_HOST: "${TURN_HOST:-${MEET_HOST:-127.0.0.1}}"
       WPARTY_URL: https://wparty.net
@@ -60,7 +61,7 @@ services:
     profiles: [https]
     restart: unless-stopped
     depends_on: [jussy]
-    command: ["caddy", "reverse-proxy", "--from", "${MEET_HOST:-localhost}", "--to", "jussy:8080"]
+    command: ["caddy", "reverse-proxy", "--from", "${MEET_HOST:-localhost}", "--to", "jussy:${JUSSY_PORT:-8080}"]
     ports:
       - "80:80"
       - "443:443"

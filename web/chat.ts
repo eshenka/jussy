@@ -5,20 +5,22 @@ const handle = $('#resizeChat');
 const draft = $<HTMLTextAreaElement>('#write textarea');
 
 function resize(width: number, save = false) {
-  const max = Math.min(800, window.innerWidth - 24);
+  if ($('#meeting').hidden) return;
+  const compact = window.matchMedia('(max-width: 780px)').matches;
+  const max = compact ? window.innerWidth : window.innerWidth - $('header').offsetWidth - 24;
   const min = Math.min(300, max);
   width = Math.round(Math.max(min, Math.min(max, width)));
-  chat.style.width = width + 'px';
+  document.body.style.setProperty('--chat-width', width + 'px');
   handle.setAttribute('aria-valuemin', String(min));
   handle.setAttribute('aria-valuemax', String(max));
   handle.setAttribute('aria-valuenow', String(width));
   if (save) storePreference('chatWidth', String(width));
 }
-function restoreSize() {
+export function restoreSize() {
   resize(Number(preference('chatWidth')) || 404);
 }
-restoreSize();
 window.addEventListener('resize', restoreSize);
+new ResizeObserver(restoreSize).observe($('header'));
 
 let start = 0;
 handle.onpointerdown = (e) => {

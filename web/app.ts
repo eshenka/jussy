@@ -1,14 +1,13 @@
 import { $, avatar, button, icon, input, label, notice, preference, storePreference } from './ui';
 import { Call, chime, enableAudio, media } from './media';
-import { Attachments, type Attachment } from './attachments';
-import { inCodeBlock, messageBody, toggleEmojis } from './chat';
+import { Attachments } from './attachments';
+import { Timeline } from './timeline';
+import { inCodeBlock, restoreSize, toggleEmojis } from './chat';
 import { revealControls, resetControls } from './meeting';
 
 const lobby = $('#lobby');
 const meeting = $('#meeting');
 const chat = $('#chat');
-const messages = $('#messages');
-const historyBox = $('#history');
 const draft = $<HTMLTextAreaElement>('textarea');
 const room = input('room');
 const password = input('password');
@@ -18,6 +17,7 @@ const user = input('user');
 let socket: WebSocket | undefined;
 let call: Call | undefined;
 let attachments: Attachments | undefined;
+let timeline: Timeline | undefined;
 let popup: Window | null = null;
 const pathFor = (name: string) => '/' + encodeURIComponent(name);
 function readRoom() {
@@ -118,7 +118,8 @@ function reset(reason = '', leavingPage = false) {
     document.querySelectorAll('dialog[open]').forEach((d) => (d as HTMLDialogElement).close());
     if (document.fullscreenElement) void document.exitFullscreen();
     draft.value = '';
-    messages.replaceChildren();
+    timeline?.close();
+    timeline = undefined;
     button('toggleChat').classList.remove('unread');
     popup?.close();
     popup = null;
@@ -139,7 +140,8 @@ function toggleChat(open: boolean) {
   button('toggleChat').classList.toggle('on', open);
   button('toggleChat').classList.remove('unread');
   if (open) {
-    historyBox.scrollTop = historyBox.scrollHeight;
+    restoreSize();
+    timeline?.open();
     draft.focus();
   }
 }
@@ -157,34 +159,6 @@ button('party').onclick = () => {
   send({ type: 'party' });
 };
 
-type ChatMessage = { id: number; user: string; body: string; time: number; file?: Attachment };
-function message(row: ChatMessage) {
-  const block = document.createElement('article');
-  block.classList.toggle('mine', row.user === call?.self.name);
-  block.dataset.id = String(row.id);
-  const author = document.createElement('strong');
-  author.textContent = row.user;
-  const time = document.createElement('time');
-  const date = new Date(row.time * 1000);
-  time.dateTime = date.toISOString();
-  time.textContent = date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  const text = messageBody(row.body);
-  if (row.file && attachments) text.append(attachments.render(row.id, row.file));
-  const face = document.createElement('img');
-  face.alt = '';
-  face.src = avatar(row.user).src;
-  block.append(face, author, time, text);
-  return block;
-}
-button('older').onclick = () => {
-  button('older').disabled = true;
-  send({ type: 'history', before: Number(messages.querySelector('article')?.dataset.id) });
-};
 const write = $<HTMLFormElement>('#write');
 write.onsubmit = (e) => {
   e.preventDefault();
@@ -231,6 +205,7 @@ $('#login').onsubmit = (e) => {
     if (socket !== ws) return;
     const data = JSON.parse(event.data);
     if (data.type === 'error') {
+      if (data.history) timeline?.failed();
       if (call) notice(data.message);
       else reset(data.message);
       return;
@@ -245,6 +220,7 @@ $('#login').onsubmit = (e) => {
       selectRoom(name);
       remember(credentials.user, name);
       attachments = new Attachments(data.token, data.maxFileBytes);
+      timeline = new Timeline(credentials.user, attachments, send);
       document.title = name + ' · Jussy';
       lobby.hidden = true;
       meeting.hidden = $('nav').hidden = false;
@@ -272,19 +248,13 @@ $('#login').onsubmit = (e) => {
           peer.render();
         }
         break;
-      case 'history': {
-        const height = historyBox.scrollHeight;
-        messages.prepend(...data.messages.map(message));
-        button('older').hidden = !data.more;
-        button('older').disabled = false;
-        historyBox.scrollTop += historyBox.scrollHeight - height;
+      case 'history':
+        timeline?.history(data.messages, data.more);
         break;
-      }
       case 'chat':
-        messages.append(message(data.message));
+        timeline?.append(data.message);
         if (data.id !== myId) chime('chat');
         if (chat.hidden) button('toggleChat').classList.add('unread');
-        else historyBox.scrollTop = historyBox.scrollHeight;
         break;
       case 'party':
         button('party').disabled = false;

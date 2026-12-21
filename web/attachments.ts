@@ -18,15 +18,22 @@ export class Attachments {
   private selected?: File;
   private controller = new AbortController();
   private request: RequestInit;
+  private visible = new Map<HTMLImageElement, AbortController>();
   private images = new IntersectionObserver(
     (entries) => {
       for (const { target, isIntersecting } of entries) {
+        const image = target as HTMLImageElement;
+        this.visible.get(image)?.abort();
+        this.visible.delete(image);
         if (!isIntersecting) continue;
-        this.images.unobserve(target);
-        void this.loadImage(target as HTMLImageElement);
+        // Don't start transfers for images that merely pass through while scrolling.
+        const controller = new AbortController();
+        this.visible.set(image, controller);
+        const timer = window.setTimeout(() => this.loadImage(image, controller.signal), 150);
+        controller.signal.addEventListener('abort', () => window.clearTimeout(timer));
       }
     },
-    { root: history, rootMargin: '200px' },
+    { root: history },
   );
 
   constructor(
@@ -109,43 +116,50 @@ export class Attachments {
     }
   }
 
-  private async fetchFile(id: string) {
-    const response = await fetch(endpoint + '/' + id, this.request);
+  private async fetchFile(id: string, signal = this.controller.signal) {
+    const response = await fetch(endpoint + '/' + id, { ...this.request, signal });
     if (!response.ok) throw new Error();
     return response.blob();
   }
 
-  private async loadImage(image: HTMLImageElement) {
+  private async loadImage(image: HTMLImageElement, signal: AbortSignal) {
     try {
-      const blob = await this.fetchFile(image.dataset.id!);
-      if (!image.isConnected) return;
+      const blob = await this.fetchFile(image.dataset.id!, signal);
+      if (signal.aborted || !image.isConnected) return;
+      this.images.unobserve(image);
+      this.visible.delete(image);
       const url = URL.createObjectURL(blob.slice(0, blob.size, image.dataset.type));
       image.onload = () => {
         URL.revokeObjectURL(url);
+        const before = image.offsetHeight;
+        const above = image.getBoundingClientRect().bottom <= history.getBoundingClientRect().top;
         const bottom = history.scrollHeight - history.scrollTop - history.clientHeight < 4;
         image.classList.remove('loading');
         if (bottom) history.scrollTop = history.scrollHeight;
+        else if (above) history.scrollTop += image.offsetHeight - before;
       };
       image.onerror = () => {
         URL.revokeObjectURL(url);
-        image.remove();
+        image.classList.remove('loading');
       };
       image.src = url;
     } catch {
-      image.remove();
+      if (signal.aborted) return;
+      this.visible.delete(image);
+      image.classList.remove('loading');
+      image.alt = 'Image unavailable';
     }
   }
 
   render(id: number, file: Attachment) {
-    const container = document.createElement('div');
     if (file.image) {
       const image = document.createElement('img');
       image.className = 'picture loading';
       image.alt = file.name;
       image.dataset.id = String(id);
       image.dataset.type = file.image;
-      container.append(image);
       this.images.observe(image);
+      return image;
     }
     const download = document.createElement('button');
     download.className = 'download';
@@ -169,13 +183,14 @@ export class Attachments {
         download.disabled = false;
       }
     };
-    container.append(download);
-    return container;
+    return download;
   }
 
   close() {
     this.controller.abort();
     this.images.disconnect();
+    this.visible.forEach((controller) => controller.abort());
+    this.visible.clear();
     this.select();
     this.busy(false);
     picker.onchange = null;

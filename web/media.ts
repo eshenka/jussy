@@ -31,26 +31,12 @@ const tracks = () => [
 export const media = (): Media => ({ mic: !!local.mic, camera: !!local.camera, screen: !!local.screen });
 let generation = 0;
 let audio: AudioContext;
-let master: GainNode;
 let call: Call | undefined;
 
 export function enableAudio() {
-  if (!audio) {
-    audio = new AudioContext();
-    master = new GainNode(audio);
-    master.connect(audio.destination);
-  }
+  audio ??= new AudioContext();
   void audio.resume();
 }
-
-function muteAll(muted: boolean) {
-  master.gain.value = muted ? 0 : 1;
-  const btn = button('muteAll');
-  btn.replaceChildren(icon(muted ? 'VolumeX' : 'Volume2'));
-  label(btn, muted ? 'Unmute all sound' : 'Mute all sound');
-  btn.classList.toggle('on', muted);
-}
-button('muteAll').onclick = () => muteAll(master.gain.value !== 0);
 
 const sounds = input('sounds');
 sounds.checked = preference('sounds') !== 'off';
@@ -68,7 +54,7 @@ export function chime(event: 'enter' | 'leave' | 'chat') {
     envelope.gain.setValueAtTime(0, start);
     envelope.gain.linearRampToValueAtTime(0.105, start + 0.009);
     envelope.gain.exponentialRampToValueAtTime(0.0001, end);
-    tone.connect(envelope).connect(master);
+    tone.connect(envelope).connect(audio.destination);
     tone.start(start);
     tone.stop(end);
   });
@@ -391,7 +377,7 @@ class Sound {
     this.sink.muted = this.sink.autoplay = true;
     this.sink.srcObject = stream;
     this.source = audio.createMediaStreamSource(stream);
-    this.source.connect(this.gain).connect(master);
+    this.source.connect(this.gain).connect(audio.destination);
   }
   close() {
     this.sink.srcObject = null;
@@ -555,7 +541,6 @@ export class Call {
   }
   close() {
     generation++;
-    muteAll(false);
     call = undefined;
     this.peers.forEach((p) => p.close());
     this.self.close();

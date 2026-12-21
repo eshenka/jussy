@@ -45,15 +45,6 @@ async function page() {
     };
     // Expose the gains and measure the signal reaching each input.
     window.gains = [];
-    // Sample the final mix separately from each participant's input.
-    const connect = GainNode.prototype.connect;
-    GainNode.prototype.connect = function (target, ...args) {
-      if (target === this.context.destination) {
-        window.mix = this.context.createAnalyser();
-        connect.call(this, window.mix);
-      }
-      return connect.call(this, target, ...args);
-    };
     const makeGain = AudioContext.prototype.createGain;
     AudioContext.prototype.createGain = function () {
       const gain = makeGain.call(this);
@@ -63,7 +54,7 @@ async function page() {
       return gain;
     };
     window.audible = (index) => {
-      const analyser = index === undefined ? window.mix : window.gains[index].analyser;
+      const analyser = window.gains[index].analyser;
       const data = new Float32Array(analyser.fftSize);
       analyser.getFloatTimeDomainData(data);
       return data.some((sample) => Math.abs(sample) > 0.001);
@@ -277,12 +268,9 @@ try {
   await b.click('#mutePerson');
   assert.deepEqual(await b.locator('output').allTextContents(), ['600%', '0%']);
   await b.keyboard.press('Escape');
-  await b.waitForFunction(() => window.audible());
-  await b.click('#muteAll');
-  await b.waitForFunction(() => !window.audible() && window.audible(0));
-  assert.equal(await b.getAttribute('#muteAll', 'aria-label'), 'Unmute all sound');
-  await b.click('#muteAll');
-  await b.waitForFunction(() => window.audible());
+  await b.waitForFunction(() => window.audible(0));
+  assert.equal(await b.locator('#muteAll').count(), 0);
+  assert.equal((await b.locator('#party').textContent()).trim(), '');
   await wake(a);
   await a.click('#share');
   await b.waitForFunction(() => document.querySelector('#screens video')?.videoWidth > 0);
@@ -439,6 +427,12 @@ try {
   for (const p of [a, b]) {
     await p.waitForFunction(() => document.querySelector('article .picture')?.naturalWidth === 300);
   }
+  for (const p of [a, b]) {
+    assert.equal(await p.locator('.sender').count(), 2);
+    assert.equal(await p.locator('article .body time').count(), 4);
+    assert.equal(await p.locator('article:has(.picture) .body, article:has(.picture) button').count(), 0);
+    assert.equal(await p.locator('article:has(.picture) > img.picture').count(), 1);
+  }
   console.log('Emoji, message alignment, file download, size limit and pasted image passed');
   const start = await b.locator('#resizeChat').boundingBox();
   await b.mouse.move(start.x + 8, start.y + 25);
@@ -446,12 +440,18 @@ try {
   await b.mouse.move(start.x - 72, start.y + 25);
   await b.mouse.up();
   assert.equal((await b.locator('#chat').boundingBox()).width, 484);
-  assert(await b.evaluate(() => document.querySelector('#people').clientWidth > innerWidth - 30));
+  assert(await b.evaluate(() => {
+    const chat = document.querySelector('#chat').getBoundingClientRect();
+    const menu = document.querySelector('header').getBoundingClientRect();
+    const stage = document.querySelector('#stage').getBoundingClientRect();
+    return chat.top === 0 && chat.bottom === innerHeight && chat.left >= menu.right && stage.right === chat.left;
+  }));
   await capture(b, 'chat');
   await wake(a);
   await a.click('#leave');
   const confirm = await a.locator('#confirmLeave').boundingBox();
-  assert(Math.abs(confirm.x + confirm.width / 2 - a.viewportSize().width / 2) < 1);
+  const toolbar = await a.locator('header').boundingBox();
+  assert(Math.abs(confirm.x + confirm.width / 2 - toolbar.x - toolbar.width / 2) < 1);
   await capture(a, 'confirm');
   await a.keyboard.press('Escape');
   assert(await a.isHidden('#confirmLeave'));
@@ -500,7 +500,7 @@ try {
   await capture(c, 'chat-mobile');
   assert(await c.evaluate(() => {
     const history = document.querySelector('#history');
-    return history.scrollWidth <= history.clientWidth && history.scrollTop + history.clientHeight >= history.scrollHeight - 1;
+    return document.querySelector('#chat').getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom && history.scrollWidth <= history.clientWidth && history.scrollTop + history.clientHeight >= history.scrollHeight - 1;
   }));
   await c.click('#closeChat');
   assert(await c.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
