@@ -1,17 +1,55 @@
 services:
+  turn:
+    image: coturn/coturn:4.19.2-r0-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3478:3478/udp"
+      - "127.0.0.1:3478:3478/tcp"
+    volumes:
+      - relay:/var/lib/coturn
+    # Both ends use this relay. Only allow peer traffic between its own allocations.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        key=/var/lib/coturn/secret
+        if [ ! -s "$$key" ]; then
+          head -c 36 /dev/urandom | base64 > "$$key.tmp"
+          chmod 444 "$$key.tmp"
+          mv "$$key.tmp" "$$key"
+        fi
+        ip=$$(hostname -i | awk '{print $$1}')
+        umask 077
+        printf 'static-auth-secret=%s\n' "$$(cat "$$key")" > /tmp/relay.conf
+        exec turnserver -c /tmp/relay.conf --realm=jussy --use-auth-secret \
+          --listening-ip="$$ip" --relay-ip="$$ip" --listening-port=3478 \
+          --denied-peer-ip=0.0.0.0-255.255.255.255 --allowed-peer-ip="$$ip" \
+          --no-tcp-relay --fingerprint \
+          --log-file=stdout --pidfile=/tmp/turn.pid
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z -w 1 $$(hostname -i | awk '{print $$1}') 3478"]
+      interval: 10s
+      start_period: 5s
+      start_interval: 1s
+      timeout: 3s
+      retries: 5
+
   jussy:
     init: true
     build: .
     restart: unless-stopped
+    depends_on:
+      turn:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
       - meetings:/data
+      - relay:/relay:ro
     environment:
       DATABASE: /data/meetings.sqlite
       LISTEN: 0.0.0.0:8080
-      ICE_SERVERS: |
-        [{"urls":"stun:stun.l.google.com:19302"}]
+      # Use the reachable TURN hostname (without scheme) when deploying publicly.
+      TURN_HOST: "127.0.0.1"
       WPARTY_URL: https://wparty.net
       # For a TLS reverse proxy, set this to the public origin without a trailing slash.
       PUBLIC_ORIGIN: ""
@@ -29,5 +67,6 @@ services:
     volumes:
       - certificates:/data
 volumes:
+  relay:
   meetings:
   certificates:

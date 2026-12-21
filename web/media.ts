@@ -10,6 +10,7 @@ import {
   preference,
   storePreference,
 } from './ui';
+import { fullScreen, updateStage } from './meeting';
 
 export type Media = { mic: boolean; camera: boolean; screen: boolean };
 export type Participant = { id: number; user: string; media: Media };
@@ -51,7 +52,7 @@ export function chime(event: 'enter' | 'leave' | 'chat') {
     const envelope = audio.createGain();
     tone.frequency.value = frequency;
     envelope.gain.setValueAtTime(0, start);
-    envelope.gain.linearRampToValueAtTime(0.075, start + 0.009);
+    envelope.gain.linearRampToValueAtTime(0.105, start + 0.009);
     envelope.gain.exponentialRampToValueAtTime(0.0001, end);
     tone.connect(envelope).connect(audio.destination);
     tone.start(start);
@@ -102,6 +103,37 @@ function stop(slot: Slot) {
   delete local[slot];
 }
 
+type VideoSlot = 'camera' | 'screen';
+function quality(slot: VideoSlot): MediaTrackConstraints {
+  const height = Number($<HTMLSelectElement>('#' + slot + 'Quality').value);
+  if (!height) return {};
+  const width = Math.round((height * 16) / 9);
+  return slot === 'screen'
+    ? { width: { max: width }, height: { max: height } }
+    : { width: { ideal: width, max: width }, height: { ideal: height, max: height } };
+}
+for (const slot of ['camera', 'screen'] as const) {
+  const select = $<HTMLSelectElement>('#' + slot + 'Quality');
+  const previous = preference(select.id);
+  if (Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
+  let saved = select.value;
+  select.onchange = async () => {
+    const track = local[slot]?.getVideoTracks()[0];
+    select.disabled = true;
+    try {
+      if (track) await track.applyConstraints(quality(slot));
+      saved = select.value;
+      storePreference(select.id, saved);
+      $('#preferences p').textContent = '';
+    } catch {
+      select.value = saved;
+      $('#preferences p').textContent = 'This source does not support that resolution.';
+    } finally {
+      select.disabled = false;
+    }
+  };
+}
+
 async function toggle(slot: Slot, switchDevice = false) {
   const btn = button(slot === 'screen' ? 'share' : slot);
   btn.disabled = true;
@@ -112,11 +144,11 @@ async function toggle(slot: Slot, switchDevice = false) {
       if (!navigator.mediaDevices) throw new Error();
       const stream =
         slot === 'screen'
-          ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+          ? await navigator.mediaDevices.getDisplayMedia({ video: quality('screen'), audio: true })
           : await navigator.mediaDevices.getUserMedia({
               [slot === 'camera' ? 'video' : 'audio']: {
                 deviceId: selected(slot).value ? { exact: selected(slot).value } : undefined,
-                ...(slot === 'camera' ? { width: { ideal: 1280 }, height: { ideal: 720 } } : {}),
+                ...(slot === 'camera' ? quality('camera') : {}),
               },
             });
       if (version !== generation) {
@@ -177,15 +209,16 @@ button('settings').onclick = async () => {
 };
 controls();
 
-// Size the grid from the actual space left by chat and any screen shares.
+// Both the full stage and the floating strip use the same centered grid.
 function layoutTiles(grid: HTMLElement) {
   const count = grid.childElementCount;
+  if (grid.id === 'people' && count) grid.style.setProperty('--strip-height', count * 136 - 6 + 'px');
   const width = grid.clientWidth;
   const height = grid.clientHeight;
   if (!count || !width || !height) return;
 
   const gap = parseFloat(getComputedStyle(grid).columnGap);
-  const aspect = grid.id === 'screens' ? 16 / 9 : 1.3;
+  const aspect = grid.id === 'screens' ? 16 / 9 : width < height ? 1.08 : 1.3;
   const maxColumns = Math.max(1, Math.floor((width + gap) / (140 + gap)));
   let columns = 1;
   let best = -Infinity;
@@ -207,6 +240,7 @@ function layoutTiles(grid: HTMLElement) {
     let start = 1 + columns - (end - index);
     while (index < end) {
       const tile = grid.children[index++] as HTMLElement;
+      tile.classList.toggle('above-dock', row === rows && (columns > 1 || width < 820));
       tile.style.gridArea = `${row} / ${start} / span 1 / span 2`;
       start += 2;
     }
@@ -241,12 +275,16 @@ class Tile {
       this.el.append(face);
     }
     this.tag.className = 'tag';
-    this.el.append(this.video, this.tag, this.action);
-    if (screen || self) {
-      this.action.append(icon('Maximize'));
-      label(this.action, 'Toggle full screen');
-      this.action.onclick = () => expand(this.el);
-    } else {
+    this.el.append(this.video, this.tag);
+    const maximize = document.createElement('button');
+    maximize.className = 'expand';
+    maximize.append(icon('Maximize'));
+    label(maximize, 'Full screen');
+    maximize.onclick = () => fullScreen(this.el);
+    this.el.append(maximize);
+    if (!screen && !self) {
+      this.el.append(this.action);
+      this.action.className = 'volume';
       this.action.append(icon('Volume2'));
       label(this.action, 'Adjust volume for ' + user);
     }
@@ -321,13 +359,13 @@ class Display {
       this.screen?.remove();
       this.screen = undefined;
     }
-    $('#screens').hidden = !$('#screens').childElementCount;
+    updateStage();
   }
   close() {
     this.monitorMic();
     this.person.remove();
     this.screen?.remove();
-    $('#screens').hidden = !$('#screens').childElementCount;
+    updateStage();
   }
 }
 
@@ -365,7 +403,7 @@ class Peer {
   ) {
     this.display = new Display(person.user);
     this.display.person.action.onclick = () => this.volume();
-    const pc = (this.pc = new RTCPeerConnection({ iceServers: ice }));
+    const pc = (this.pc = new RTCPeerConnection({ iceServers: ice, iceTransportPolicy: 'relay' }));
     pc.onicecandidate = ({ candidate }) => {
       if (candidate) this.signal({ candidate });
     };

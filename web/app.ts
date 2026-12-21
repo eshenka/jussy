@@ -1,5 +1,7 @@
 import { $, avatar, button, icon, input, label, notice, preference, storePreference } from './ui';
 import { Call, chime, enableAudio, media } from './media';
+import { inCodeBlock, messageBody } from './chat';
+import { revealControls, resetControls } from './meeting';
 
 const lobby = $('#lobby');
 const meeting = $('#meeting');
@@ -104,6 +106,7 @@ function reset(reason = '', leavingPage = false) {
   socket = undefined;
   if (call) {
     call.close();
+    resetControls();
     call = undefined;
     if (!reason && !leavingPage) selectRoom('');
     if (!leavingPage) updateUser();
@@ -136,7 +139,7 @@ function toggleChat(open: boolean) {
 }
 button('toggleChat').onclick = () => toggleChat(chat.hidden);
 button('closeChat').onclick = () => toggleChat(false);
-button('leave').onclick = () => reset();
+button('confirmLeave').onclick = () => reset();
 button('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(location.href);
@@ -171,8 +174,7 @@ function message(row: ChatMessage) {
     hour: 'numeric',
     minute: '2-digit',
   });
-  const text = document.createElement('p');
-  text.textContent = row.body;
+  const text = messageBody(row.body);
   const face = document.createElement('img');
   face.alt = '';
   face.src = avatar(row.user).src;
@@ -193,6 +195,7 @@ write.onsubmit = (e) => {
 };
 draft.onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    if (inCodeBlock() && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     write.requestSubmit();
   }
@@ -244,6 +247,7 @@ $('#login').onsubmit = (e) => {
       lobby.hidden = true;
       meeting.hidden = $('#roomInfo').hidden = false;
       call = new Call(data.ice, send, data.peers, credentials.user);
+      revealControls();
       toggleChat(false);
     }
     if (!call) return;

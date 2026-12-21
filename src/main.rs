@@ -10,13 +10,15 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
+use ring::hmac;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     env,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     sync::{Mutex as AsyncMutex, Semaphore, mpsc},
@@ -33,12 +35,31 @@ type Party = Arc<AsyncMutex<Option<String>>>;
 
 struct App {
     path: String,
-    ice: Value,
+    turn_host: String,
+    turn_key: hmac::Key,
     origin: String,
     party_base: String,
     client: reqwest::Client,
     auth_slots: Arc<Semaphore>,
     hub: Mutex<Hub>,
+}
+
+impl App {
+    // Coturn's TURN REST authentication uses an expiring username and HMAC-SHA1.
+    fn ice_servers(&self, id: u64) -> Value {
+        let expires = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86400;
+        let username = format!("{expires}:{id}");
+        let credential = STANDARD.encode(hmac::sign(&self.turn_key, username.as_bytes()).as_ref());
+        let host = &self.turn_host;
+        json!([{
+            "urls": [format!("turn:{host}:3478?transport=udp"), format!("turn:{host}:3478?transport=tcp")],
+            "username": username, "credential": credential
+        }])
+    }
 }
 
 struct Hub {
@@ -109,9 +130,17 @@ async fn main() -> Result<(), Error> {
         return Ok(());
     }
 
+    let secret = std::fs::read_to_string("/relay/secret")?;
+    if secret.trim().len() < 32 {
+        return Err("TURN secret is missing or incomplete".into());
+    }
     let state = Arc::new(App {
         path,
-        ice: serde_json::from_str(&env::var("ICE_SERVERS")?)?,
+        turn_host: env::var("TURN_HOST")?,
+        turn_key: hmac::Key::new(
+            hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
+            secret.trim().as_bytes(),
+        ),
         origin: env::var("PUBLIC_ORIGIN").unwrap_or_default(),
         party_base: env::var("WPARTY_URL")?.trim_end_matches('/').into(),
         client: reqwest::Client::builder()
@@ -209,8 +238,10 @@ async fn login(
         .iter()
         .map(|(id, p)| json!({"id":id,"user":p.user,"media":p.media}))
         .collect();
-    tx.try_send(json!({"type":"joined","room":room,"id":id,"peers":peers,"ice":app.ice}))
-        .unwrap();
+    tx.try_send(
+        json!({"type":"joined","room":room,"id":id,"peers":peers,"ice":app.ice_servers(id)}),
+    )
+    .unwrap();
     tx.try_send(history).unwrap();
     call.broadcast(json!({"type":"enter","id":id,"user":user,"media":media}));
     call.people.insert(id, Person { user, media, tx });

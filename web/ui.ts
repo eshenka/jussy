@@ -1,6 +1,9 @@
-import { blobatar, palette, traits } from 'blobatar';
+import { blobatar, traits } from 'blobatar';
 import {
   createElement,
+  CodeXml,
+  Check,
+  Minimize,
   History,
   Users,
   Eye,
@@ -25,6 +28,9 @@ import {
 } from 'lucide';
 
 const icons = {
+  CodeXml,
+  Check,
+  Minimize,
   History,
   Users,
   Eye,
@@ -95,14 +101,40 @@ export async function expand(el: HTMLElement) {
 }
 
 export function avatar(name: string) {
-  const hue = name ? traits(name, false).num('hue', 0, 360) : 85;
-  const colors = palette(hue, true, name ? 0.48 : 0.85);
+  const seed = traits(name || 'Guest', false);
+  const hue = name ? seed.int('hue', 0, 359) : 255;
+  const color = pastel(hue);
   const svg = blobatar(name || 'Guest', {
-    palette: colors,
-    normalize: !name,
-    traits: name ? undefined : { shape: 0.95, 'eye.gap': 0.3 },
+    palette: { head: color, eye: '#282536' },
+    normalize: false,
+    traits: {
+      shape: 0.12,
+      'body.n': 0.32,
+      'body.r': 0.72,
+      'eye.lean': 0.5,
+      'eye.ratio': 0.32,
+      'eye.scale': 0.35,
+    },
   });
-  return { src: 'data:image/svg+xml,' + encodeURIComponent(svg), color: colors.head! };
+  return { src: 'data:image/svg+xml,' + encodeURIComponent(svg), color };
+}
+
+function pastel(hue: number) {
+  const colors = [
+    '#ffb8be',
+    '#ffc7a6',
+    '#ffe4a3',
+    '#deedaa',
+    '#b6e8b8',
+    '#9ee5ca',
+    '#a0e3e3',
+    '#a8d7fc',
+    '#b4c6ff',
+    '#c8b7fa',
+    '#e7baf7',
+    '#f8b8df',
+  ];
+  return colors[Math.floor(hue / 30)];
 }
 
 export function preference(key: string): string {

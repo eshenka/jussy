@@ -26,8 +26,12 @@ async function page() {
   page.on('console', (m) => {
     if (m.type() === 'error') console.error(m.text());
   });
-  await page.addInitScript(() => {
+  await page.addInitScript((tcpOnly) => {
     window.peers = [];
+    // Capture copy actions without changing the host's clipboard.
+    navigator.clipboard.writeText = async (value) => {
+      window.copied = value;
+    };
     window.cues = [];
     const start = OscillatorNode.prototype.start;
     OscillatorNode.prototype.start = function (...args) {
@@ -69,11 +73,15 @@ async function page() {
     };
     window.RTCPeerConnection = class extends RTCPeerConnection {
       constructor(...args) {
+        if (tcpOnly) {
+          for (const server of args[0].iceServers)
+            server.urls = server.urls.filter((url) => url.endsWith('transport=tcp'));
+        }
         super(...args);
         window.peers.push(this);
       }
     };
-  });
+  }, Boolean(process.env.TEST_TCP));
   await page.goto(url);
   return page;
 }
@@ -82,6 +90,18 @@ async function enter(p, index, pass = password) {
   await p.fill('#user', (process.env.TEST_PREFIX || 'test') + index);
   await p.fill('#password', pass);
   await p.click('#submit');
+}
+async function wake(p) {
+  await p.mouse.move(72, 90);
+  await p.mouse.move(76, 92);
+}
+async function leave(p) {
+  await wake(p);
+  await p.click('#leave');
+  await p.waitForSelector('#confirmLeave');
+  assert(await p.isVisible('#meeting'));
+  await p.click('#confirmLeave');
+  await p.waitForSelector('#lobby');
 }
 async function capture(p, name) {
   await p.waitForTimeout(300);
@@ -164,6 +184,23 @@ try {
   await b.click('#submit');
   await b.waitForSelector('#meeting');
   await a.waitForFunction(() => window.peers[0]?.connectionState === 'connected');
+  for (const page of [a, b]) {
+    const candidates = await page.evaluate(async () => {
+      const stats = await window.peers[0].getStats();
+      const transport = [...stats.values()].find(
+        (s) => s.type === 'transport' && s.selectedCandidatePairId,
+      );
+      const pair = stats.get(transport.selectedCandidatePairId);
+      return {
+        types: [pair.localCandidateId, pair.remoteCandidateId].map((id) => stats.get(id).candidateType),
+        transport: stats.get(pair.localCandidateId).relayProtocol,
+      };
+    });
+    assert.deepEqual(candidates.types, ['relay', 'relay']);
+    if (process.env.TEST_TCP) assert.equal(candidates.transport, 'tcp');
+    console.log('Selected TURN transport:', candidates.transport);
+  }
+  console.log('Both browsers selected TURN relay candidates');
   assert.deepEqual(await a.evaluate(() => window.cues), [523, 784]);
   assert.deepEqual(await b.evaluate(() => window.cues), []);
   assert.equal(
@@ -185,6 +222,7 @@ try {
     assert.equal(first, second);
     console.log('Both participants received the same Wparty link');
   }
+  await wake(a);
   await a.click('#mic');
   await checkSpeaker(a, '.local');
   await checkSpeaker(b, '.tile:not(.local)');
@@ -199,18 +237,59 @@ try {
     ),
   );
   await b.waitForFunction(() => window.audible(0));
+  await wake(b);
   await b.click('button[aria-label^="Adjust volume"]');
   await b.locator('#volume input').first().press('End');
   await b.locator('#volume input').last().press('Home');
   assert.deepEqual(await b.locator('output').allTextContents(), ['600%', '0%']);
   await b.keyboard.press('Escape');
+  await wake(a);
   await a.click('#share');
   await b.waitForFunction(() => document.querySelector('#screens video')?.videoWidth > 0);
+  await wake(a);
+  await a.click('#settings');
+  await a.selectOption('#cameraQuality', '360');
+  await a.selectOption('#screenQuality', '540');
+  await a.waitForFunction(() => {
+    const tracks = window.peers[0].getTransceivers().map((x) => x.sender.track);
+    return tracks[1].getSettings().height <= 360 && tracks[3].getSettings().height <= 540;
+  });
+  await capture(a, 'settings');
+  await a.keyboard.press('Escape');
   await checkGrid(b, 1, '#screens');
+  assert(await b.isHidden('#people'));
+  assert(await b.evaluate(() => document.querySelector('#screens').clientHeight === innerHeight));
+  await b.bringToFront();
+  await wake(b);
+  await b.click('#screens .expand');
+  await b.waitForFunction(
+    () =>
+      document.querySelector('#screens .focused') &&
+      (document.fullscreenElement ||
+        !document.fullscreenEnabled ||
+        !document.querySelector('#notice').hidden),
+  );
+  assert(
+    await b.evaluate(() => {
+      const rect = document.querySelector('#screens .focused').getBoundingClientRect();
+      return rect.width === innerWidth && rect.height === innerHeight;
+    }),
+  );
+  console.log(
+    'Fullscreen mode:',
+    await b.evaluate(() => (document.fullscreenElement ? 'native' : 'window fallback')),
+  );
+  await b.click('#toggleChat');
+  assert(await b.isVisible('#chat'));
+  await b.click('#closeChat');
+  await b.click('#screens .expand');
+  await b.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.focused'));
+  await b.click('#showPeople');
   await checkGrid(b, 2);
   await b.waitForFunction(
     () => window.gains[0].gain.gain.value > 5.99 && window.gains[1].gain.gain.value < 0.001,
   );
+  await wake(b);
   await b.click('button[aria-label^="Adjust volume"]');
   await b.locator('#volume input').first().press('Home');
   await b.locator('#volume input').last().press('End');
@@ -226,9 +305,11 @@ try {
   assert(await b.evaluate(() => window.audible(1)));
   await a.evaluate(() => (window.peers[0].getTransceivers()[0].sender.track.enabled = true));
   await b.waitForSelector('.tile:not(.local).speaking');
+  await wake(a);
   await a.click('#mic');
   for (const p of [a, b]) await p.waitForSelector('.speaking', { state: 'detached' });
   console.log('Local and remote speaker indicators, silence, screen audio isolation and mute passed');
+  await wake(a);
   await a.click('#share');
   await b.waitForSelector('#screens', { state: 'hidden' });
   await a.click('#camera');
@@ -236,15 +317,50 @@ try {
   await a.click('#toggleChat');
   await a.fill('textarea', 'Tomorrow at 10?');
   await a.press('textarea', 'Enter');
+  await wake(b);
   await b.click('#toggleChat');
   await b.waitForSelector('article p:text("Tomorrow at 10?")');
   assert.deepEqual(await b.evaluate(() => window.cues), [988]);
   assert.equal(await a.evaluate(() => window.cues.includes(988)), false);
+  await a.fill(
+    'textarea',
+    'See https://example.org/doc. Use `npm run build`\n```ts\nconst hello = "<b>hello</b>";\n  console.log(hello);\n```',
+  );
+  await a.press('textarea', 'Enter');
+  await b.waitForSelector('.copy-code');
+  assert.equal(await b.locator('article a').getAttribute('href'), 'https://example.org/doc');
+  assert.equal(await b.locator('article b').count(), 0);
+  await b.click('.copy-code');
+  assert.equal(
+    await b.evaluate(() => window.copied),
+    'const hello = "<b>hello</b>";\n  console.log(hello);',
+  );
+  await b.click('.snippet');
+  assert.equal(await b.evaluate(() => window.copied), 'npm run build');
+  await b.fill('textarea', 'const value = 42;');
+  await b.locator('textarea').selectText();
+  await b.click('#formatCode');
+  assert.equal(await b.inputValue('textarea'), '```\nconst value = 42;\n```\n');
+  await b.fill('textarea', '');
+  const start = await b.locator('#resizeChat').boundingBox();
+  await b.mouse.move(start.x + 8, start.y + 25);
+  await b.mouse.down();
+  await b.mouse.move(start.x - 72, start.y + 25);
+  await b.mouse.up();
+  assert.equal((await b.locator('#chat').boundingBox()).width, 484);
+  assert(await b.evaluate(() => document.querySelector('#people').clientWidth > innerWidth - 30));
   await capture(b, 'chat');
+  await wake(a);
   await a.click('#leave');
+  await capture(a, 'confirm');
+  await a.keyboard.press('Escape');
+  assert(await a.isHidden('#confirmLeave'));
+  assert(await a.isVisible('#meeting'));
+  console.log('Fullscreen, live resolutions, chat resize, code copy and leave cancellation passed');
+  await leave(a);
   await b.waitForFunction(() => window.cues.includes(440));
-  assert.deepEqual(await b.evaluate(() => window.cues), [988, 659, 440]);
-  await b.click('#leave');
+  assert.deepEqual(await b.evaluate(() => window.cues), [988, 988, 659, 440]);
+  await leave(b);
   await a.reload();
   await a.waitForSelector('#shortcuts a');
   assert.equal(await a.locator('#shortcuts a').innerText(), room);
@@ -285,22 +401,31 @@ try {
     await checkGrid(p, 5);
   }
   await capture(a, 'five-chat');
+  await wake(c);
   await capture(c, 'five-mobile');
+  await wake(a);
   await a.click('#toggleChat');
   await checkGrid(a, 5);
   await capture(a, 'five');
+  await wake(a);
+  await a.waitForFunction(() => getComputedStyle(document.querySelector('nav')).opacity === '0');
+  await capture(a, 'idle');
+  await wake(b);
   await b.click('#mic');
   await checkSpeaker(a, '.tile:not(.local)');
   if (process.env.SHOTS) await a.screenshot({ path: process.env.SHOTS + '/five-speaker.png' });
+  await wake(b);
   await b.click('#mic');
   await b.click('#share');
   await c.waitForSelector('#screens video');
+  await wake(c);
+  await c.click('#showPeople');
   await checkGrid(c, 5);
   await checkGrid(c, 1, '#screens');
   await capture(c, 'five-sharing');
   await b.click('#share');
   await c.waitForSelector('#screens', { state: 'hidden' });
-  await e.click('#leave');
+  await leave(e);
   await checkGrid(a, 4);
   await e.click('#shortcuts button');
   await e.fill('#room', '');
